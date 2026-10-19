@@ -511,7 +511,7 @@ export default function ForwardTestingPage() {
           <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800/80 pt-2">
             <span>Kâr Faktörü (PF):</span>
             <span className="font-mono-num font-bold text-sky-400">
-              {(metrics?.profitFactor ?? 0).toFixed(2)}
+              {metrics?.profitFactor?.toFixed(2) ?? "—"}
             </span>
           </div>
         </div>
@@ -597,7 +597,7 @@ export default function ForwardTestingPage() {
               <div>
                 <span className="text-xs text-slate-400 font-medium">Ortalama Taşıma Süresi</span>
                 <div className="text-xl font-bold font-mono-num text-white mt-1">
-                  {metrics?.avgHoldingPeriodDays.toFixed(1)} Gün
+                  {metrics?.avgHoldingPeriodDays?.toFixed(1) ?? "—"} Gün
                 </div>
               </div>
               <p className="text-[11px] text-slate-500 mt-2">

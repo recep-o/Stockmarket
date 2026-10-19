@@ -37,6 +37,7 @@ export default function BacktestsPage() {
   const [selectedStrategyId, setSelectedStrategyId] = useState<number | undefined>(undefined);
   const [selectedSymbol, setSelectedSymbol] = useState<string>("THYAO");
   const [initialCapital, setInitialCapital] = useState<number>(100000);
+  const [resultCapital, setResultCapital] = useState<number>(100000);
   const [commissionRate, setCommissionRate] = useState<number>(0.0015);
   const [slippageRate, setSlippageRate] = useState<number>(0.0010);
   const [isRunning, setIsRunning] = useState<boolean>(false);
@@ -101,6 +102,7 @@ export default function BacktestsPage() {
 
       if (res.result) {
         setResult(res.result);
+        setResultCapital(res.initialCapital);
       }
       if (res.trades && res.trades.length > 0) {
         setTrades(res.trades);
@@ -279,11 +281,11 @@ export default function BacktestsPage() {
               </span>
               <div className="mt-1 flex items-baseline gap-1">
                 <span className={`text-xl font-black font-mono-num ${result.totalReturn >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                  ₺{result.totalReturn.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}
+                  ₺{(resultCapital * result.totalReturn / 100).toLocaleString("tr-TR", { minimumFractionDigits: 2 })}
                 </span>
               </div>
               <span className="text-[11px] font-mono-num text-emerald-400 font-semibold block mt-0.5">
-                {result.totalReturn >= 0 ? "+" : ""}{((result.totalReturn / (initialCapital || 100000)) * 100).toFixed(2)}%
+                {result.totalReturn >= 0 ? "+" : ""}{result.totalReturn.toFixed(2)}%
               </span>
             </div>
 
@@ -309,7 +311,7 @@ export default function BacktestsPage() {
               </span>
               <div className="mt-1 flex items-baseline gap-1">
                 <span className="text-xl font-black font-mono-num text-purple-400">
-                  {result.profitFactor.toFixed(2)}
+                  {result.profitFactor?.toFixed(2) ?? "—"}
                 </span>
               </div>
               <span className="text-[11px] text-slate-400 block mt-0.5">

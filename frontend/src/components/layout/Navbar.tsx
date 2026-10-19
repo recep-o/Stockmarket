@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { 
   Bell, 
   TrendingUp, 
@@ -15,6 +16,20 @@ import { AlertsApi, PaperTradingApi, AuthApi, getAuthToken, isMockEnabled, MOCK_
 import { NotificationDto, PaperPortfolioDto, UserProfileDto } from "@/types";
 
 export const Navbar: React.FC = () => {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [authVersion, setAuthVersion] = useState(0);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
+  useEffect(() => {
+    const changed = () => setAuthVersion(v => v + 1);
+    const expired = () => router.replace("/login");
+    window.addEventListener("auth-changed", changed);
+    window.addEventListener("auth-expired", expired);
+    return () => {
+      window.removeEventListener("auth-changed", changed);
+      window.removeEventListener("auth-expired", expired);
+    };
+  }, [router]);
   const [timeStr, setTimeStr] = useState<string>("");
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
   const [showUserMenu, setShowUserMenu] = useState<boolean>(false);
@@ -26,7 +41,7 @@ export const Navbar: React.FC = () => {
   useEffect(() => {
     const update = () => {
       const now = new Date();
-      setTimeStr(now.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+      setTimeStr(now.toLocaleTimeString("tr-TR", { timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit", second: "2-digit" }));
     };
     update();
     const interval = setInterval(update, 1000);
@@ -49,7 +64,8 @@ export const Navbar: React.FC = () => {
           // Token expired or invalid
         }
       } else {
-        if (isMounted) setHasToken(false);
+        if (isMounted) { setHasToken(false); setUser(null); setPortfolio(null); setNotifications([]); }
+        return;
       }
 
       try {
@@ -75,19 +91,23 @@ export const Navbar: React.FC = () => {
 
     loadData();
     return () => { isMounted = false; };
-  }, []);
+  }, [pathname, authVersion]);
 
   const unreadCount = notifications.filter(n => !n.isRead).length;
 
-  const markAllAsRead = () => {
-    setNotifications(notifications.map(n => ({ ...n, isRead: true })));
+  const markAllAsRead = async () => {
+    try {
+      await AlertsApi.markAllRead();
+      setNotifications(notifications.map(n => ({ ...n, isRead: true })));
+      setNotificationError(null);
+    } catch { setNotificationError("Bildirimler kaydedilemedi. Yeniden deneyin."); }
   };
 
   const handleLogout = () => {
     AuthApi.logout();
   };
 
-  const portfolioDisplayValue = portfolio ? (portfolio.portfolioValue ?? portfolio.totalValue ?? 0) : 100000;
+  const portfolioDisplayValue = portfolio?.portfolioValue;
 
   return (
     <header className="sticky top-0 z-40 flex items-center justify-between h-14 px-4 bg-[#0b0f17]/95 backdrop-blur border-b border-[#1e293b]">
@@ -109,8 +129,8 @@ export const Navbar: React.FC = () => {
         <div className="hidden lg:flex items-center gap-3 px-3 py-1 rounded-full bg-[#111722] border border-[#1e293b] text-xs">
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="text-slate-300 font-semibold">Motor:</span>
-            <span className="text-slate-200">Çalışıyor</span>
+            <span className="text-slate-300 font-semibold">Veri:</span>
+            <span className="text-slate-200">Gün sonu bülteni</span>
           </div>
           <span className="text-slate-600">|</span>
           <div className="flex items-center gap-1 text-slate-400">
@@ -132,7 +152,7 @@ export const Navbar: React.FC = () => {
           <div>
             <span className="text-slate-400 text-[10px] block leading-none">Sanal Portföy</span>
             <span className="font-mono-num font-bold text-white leading-tight">
-              ₺{portfolioDisplayValue.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}
+              {portfolioDisplayValue == null ? "—" : `₺${portfolioDisplayValue.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}`}
             </span>
           </div>
           {portfolio && (
@@ -181,6 +201,7 @@ export const Navbar: React.FC = () => {
                 )}
               </div>
 
+              {notificationError && <p role="alert" className="text-xs text-rose-400">{notificationError}</p>}
               <div className="divide-y divide-[#1e293b] max-h-80 overflow-y-auto mt-2">
                 {notifications.length === 0 ? (
                   <div className="py-6 text-center text-xs text-slate-400">
@@ -225,11 +246,11 @@ export const Navbar: React.FC = () => {
               className="flex items-center gap-2 pl-2 border-l border-[#1e293b] hover:opacity-80 transition"
             >
               <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center font-bold text-white text-xs border border-sky-400/30">
-                {user?.firstName ? user.firstName[0].toUpperCase() : "Q"}
+                {user?.displayName ? user.displayName[0].toUpperCase() : "Q"}
               </div>
               <div className="hidden md:block text-left">
                 <span className="text-xs font-semibold text-slate-200 block leading-tight">
-                  {user ? `${user.firstName} ${user.lastName}` : "Quant Trader"}
+                  {user ? user.displayName : "Quant Trader"}
                 </span>
                 <span className="text-[10px] text-emerald-400 font-mono-num leading-none">
                   {user?.role || "Trader"}
@@ -251,7 +272,7 @@ export const Navbar: React.FC = () => {
             <div className="absolute right-0 mt-2 w-56 rounded-xl bg-[#111722] border border-[#283548] shadow-2xl p-2 z-50">
               <div className="px-3 py-2 border-b border-[#1e293b]">
                 <p className="text-xs font-semibold text-white truncate">
-                  {user ? `${user.firstName} ${user.lastName}` : "BIST Quant Kullanıcısı"}
+                  {user ? user.displayName : "BIST Quant Kullanıcısı"}
                 </p>
                 <p className="text-[10px] text-slate-400 truncate mt-0.5">
                   {user?.email || "Giriş yapıldı"}

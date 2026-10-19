@@ -21,7 +21,7 @@ export default function RegisterPage() {
     setLoading(true);
 
     try {
-      await AuthApi.register({ firstName, lastName, email, password });
+      await AuthApi.register({ displayName: `${firstName.trim()} ${lastName.trim()}`, email, password });
       router.push("/dashboard");
     } catch (err: any) {
       setError(err.message || "Kayıt işlemi başarısız. Lütfen bilgilerinizi kontrol edin.");
@@ -125,7 +125,8 @@ export default function RegisterPage() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="En az 6 karakter"
+                  minLength={8}
+                  placeholder="En az 8 karakter; büyük/küçük harf ve rakam"
                   className="w-full pl-10 pr-4 py-2.5 bg-[#141b2d] border border-[#223048] rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition"
                 />
               </div>

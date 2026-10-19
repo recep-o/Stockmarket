@@ -45,11 +45,6 @@ export const StockChart: React.FC<StockChartProps> = ({
   useEffect(() => {
     if (!chartContainerRef.current || data.length === 0) return;
 
-    // Clean up previous instance
-    if (chartInstanceRef.current) {
-      chartInstanceRef.current.remove();
-    }
-
     const container = chartContainerRef.current;
 
     // 1. Create Main Candlestick Chart
@@ -134,7 +129,7 @@ export const StockChart: React.FC<StockChartProps> = ({
         title: "EMA 20",
       });
       const ema20Data: LineData<Time>[] = data
-        .filter((d) => d.ema20 !== undefined)
+        .filter((d) => d.ema20 != null)
         .map((d) => ({ time: d.time as Time, value: d.ema20! }));
       ema20Series.setData(ema20Data);
     }
@@ -147,7 +142,7 @@ export const StockChart: React.FC<StockChartProps> = ({
         title: "EMA 50",
       });
       const ema50Data: LineData<Time>[] = data
-        .filter((d) => d.ema50 !== undefined)
+        .filter((d) => d.ema50 != null)
         .map((d) => ({ time: d.time as Time, value: d.ema50! }));
       ema50Series.setData(ema50Data);
     }
@@ -160,7 +155,7 @@ export const StockChart: React.FC<StockChartProps> = ({
         title: "EMA 200",
       });
       const ema200Data: LineData<Time>[] = data
-        .filter((d) => d.ema200 !== undefined)
+        .filter((d) => d.ema200 != null)
         .map((d) => ({ time: d.time as Time, value: d.ema200! }));
       ema200Series.setData(ema200Data);
     }
@@ -212,6 +207,7 @@ export const StockChart: React.FC<StockChartProps> = ({
     return () => {
       window.removeEventListener("resize", handleResize);
       chart.remove();
+      chartInstanceRef.current = null;
     };
   }, [data, activeOverlays, stopLoss, takeProfit1, takeProfit2]);
 
@@ -303,11 +299,11 @@ export const StockChart: React.FC<StockChartProps> = ({
           <div className="text-right">
             {selectedSubIndicator === "RSI" ? (
               <span className="text-xs font-mono-num font-bold text-sky-400">
-                RSI: {data[data.length - 1]?.rsi?.toFixed(1) ?? "61.4"}
+                RSI: {data[data.length - 1]?.rsi?.toFixed(1) ?? "Yetersiz veri"}
               </span>
             ) : (
               <span className="text-xs font-mono-num font-bold text-emerald-400">
-                MACD: +{data[data.length - 1]?.macd?.toFixed(2) ?? "4.82"}
+                MACD: {data[data.length - 1]?.macd?.toFixed(2) ?? "Yetersiz veri"}
               </span>
             )}
           </div>
@@ -327,7 +323,7 @@ export const StockChart: React.FC<StockChartProps> = ({
         ) : (
           <div className="relative h-10 w-full bg-[#111722] rounded border border-slate-800 flex items-center justify-center">
             <span className="text-xs font-mono-num text-emerald-400">
-              Histogram: Pozitif İvme (+1.25) | Sinyal Üzerinde Bullish
+              Histogram: {data[data.length - 1]?.macdHist?.toFixed(2) ?? "Yetersiz veri"}
             </span>
           </div>
         )}

@@ -36,3 +36,6 @@ Logs/
 *.suo
 .DS_Store
 Thumbs.db
+**/test-results/
+**/playwright-report/
+**/*.tsbuildinfo

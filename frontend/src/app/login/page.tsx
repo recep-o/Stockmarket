@@ -13,7 +13,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isDemoEnabled = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+  const isDemoEnabled = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

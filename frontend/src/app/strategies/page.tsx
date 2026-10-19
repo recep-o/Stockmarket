@@ -25,6 +25,9 @@ export default function StrategiesPage() {
   const [showModal, setShowModal] = useState(false);
   const [newStrategyName, setNewStrategyName] = useState("");
   const [newStrategyDesc, setNewStrategyDesc] = useState("");
+  const [ruleIndicator, setRuleIndicator] = useState("RSI14");
+  const [ruleOperator, setRuleOperator] = useState("GreaterThan");
+  const [ruleValue, setRuleValue] = useState(50);
   const [submitting, setSubmitting] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -63,7 +66,7 @@ export default function StrategiesPage() {
         description: newStrategyDesc.trim() || "Kullanıcı tanımlı özel kantitatif kural seti.",
         strategyType: "Technical",
         timeframe: 250,
-        rules: []
+        rules: [{ indicator: ruleIndicator, operator: ruleOperator, value: ruleValue, weight: 100, ruleGroup: "Entry", isRequired: true }]
       });
       setStrategies(prev => [...prev, created]);
       setSelectedStrategy(created);
@@ -319,6 +322,16 @@ export default function StrategiesPage() {
                 />
               </div>
 
+              <fieldset className="space-y-2">
+                <legend>Giriş koşulu (günlük kapanışta değerlendirilir)</legend>
+                <select aria-label="Gösterge" value={ruleIndicator} onChange={e => setRuleIndicator(e.target.value)} className="bg-slate-800 p-2 rounded">
+                  {["RSI14", "ADX14", "VolumeRatio", "Close"].map(x => <option key={x}>{x}</option>)}
+                </select>
+                <select aria-label="Karşılaştırma" value={ruleOperator} onChange={e => setRuleOperator(e.target.value)} className="bg-slate-800 p-2 rounded">
+                  <option value="GreaterThan">Büyüktür</option><option value="LessThan">Küçüktür</option>
+                </select>
+                <input aria-label="Eşik değer" type="number" step="0.01" required value={ruleValue} onChange={e => setRuleValue(Number(e.target.value))} className="bg-slate-800 p-2 rounded w-24" />
+              </fieldset>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"

@@ -42,7 +42,7 @@ export const getApiBaseUrl = (): string => {
 
 // Strict Mock Control: Defaults to false in production
 export const isMockEnabled = (): boolean => {
-  return process.env.NEXT_PUBLIC_USE_MOCK_DATA === "true";
+  return process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_USE_MOCK_DATA === "true";
 };
 
 // Authentication Token Management
@@ -56,11 +56,13 @@ export const getAuthToken = (): string | null => {
 export const setAuthToken = (token: string): void => {
   if (typeof window === "undefined") return;
   localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  window.dispatchEvent(new Event("auth-changed"));
 };
 
 export const clearAuthToken = (): void => {
   if (typeof window === "undefined") return;
   localStorage.removeItem(TOKEN_STORAGE_KEY);
+  window.dispatchEvent(new Event("auth-changed"));
 };
 
 /**
@@ -71,7 +73,7 @@ export async function ensureAuthToken(): Promise<string | null> {
   const existing = getAuthToken();
   if (existing) return existing;
 
-  if (process.env.NEXT_PUBLIC_DEMO_MODE !== "true") {
+  if (process.env.NODE_ENV !== "development" || process.env.NEXT_PUBLIC_DEMO_MODE !== "true") {
     return null;
   }
 
@@ -138,10 +140,14 @@ export async function fetchApi<T>(endpoint: string, options: ApiRequestOptions =
     });
 
     if (!res.ok) {
+      if (res.status === 401 && !options.skipAuth) {
+        clearAuthToken();
+        if (typeof window !== "undefined") window.dispatchEvent(new Event("auth-expired"));
+      }
       let errorDetail = res.statusText;
       try {
         const errJson = await res.json();
-        errorDetail = errJson.message || errJson.errors?.[0] || errorDetail;
+        errorDetail = errJson.message || (errJson.errors && Object.values(errJson.errors).flat().join(" ")) || errJson.title || errorDetail;
       } catch {
         // use statusText
       }
@@ -179,7 +185,7 @@ export const MarketDataApi = {
   },
 
   getCandles: async (symbol: string, timeframe: string = "Daily", start?: string, end?: string): Promise<CandleBarDto[]> => {
-    let q = `/market-data/${symbol}/history?timeframe=${timeframe}`;
+    let q = `/market-data/${symbol}/history?timeframe=${timeframe}&includeIndicators=true`;
     if (start) q += `&start=${encodeURIComponent(start)}`;
     if (end) q += `&end=${encodeURIComponent(end)}`;
     
@@ -506,6 +512,7 @@ export const BackfillApi = {
 };
 
 export const AlertsApi = {
+  markAllRead: async (): Promise<boolean> => fetchApi<boolean>("/alerts/notifications/read", { method: "POST" }),
   getSubscriptions: async (): Promise<AlertSubscriptionDto[]> => {
     return fetchApi<AlertSubscriptionDto[]>("/alerts");
   },

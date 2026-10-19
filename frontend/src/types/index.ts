@@ -285,7 +285,7 @@ export interface BacktestResultDto {
   annualizedReturn: number;
   averageWin: number;
   averageLoss: number;
-  profitFactor: number;
+  profitFactor: number | null;
   maxDrawdown: number;
   sharpeRatio?: number | null;
   sortinoRatio?: number | null;
@@ -431,23 +431,25 @@ export interface LoginRequest {
 export interface RegisterRequest {
   email: string;
   password: string;
-  firstName: string;
-  lastName: string;
+  displayName: string;
 }
 
 export interface AuthResponseDto {
   token: string;
   expiresAt: string;
-  user: UserProfileDto;
+  userId: number;
+  email: string;
+  displayName: string;
+  role: string;
 }
 
 export interface UserProfileDto {
   id: number;
   email: string;
-  firstName: string;
-  lastName: string;
+  displayName: string;
   role: string;
-  createdAt: string;
+  telegramChatId: string | null;
+  isActive: boolean;
 }
 
 // ==========================================
@@ -542,10 +544,10 @@ export interface PerformanceMetricDto {
   unrealizedPnL: number;
   totalReturnPercent: number;
   winRatePercent: number;
-  profitFactor: number;
+  profitFactor: number | null;
   expectancy: number;
   maxDrawdownPercent: number;
-  avgHoldingPeriodDays: number;
+  avgHoldingPeriodDays: number | null;
   totalTrades: number;
   winningTrades: number;
   losingTrades: number;
