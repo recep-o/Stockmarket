@@ -297,6 +297,7 @@ public class ForwardTestingOperationsTests
             Portfolio = portfolio,
             Symbol = sym1,
             ClientOrderId = "AUTO-1-99",
+            CreatedAt = sessionTs.AddDays(-1).AddHours(16),
             Side = OrderSide.Buy,
             Type = OrderType.Market,
             Status = OrderStatus.PendingNextSessionOpen,
@@ -413,6 +414,9 @@ public class ForwardTestingOperationsTests
         Assert.Equal(1, perf.Metrics.TotalTrades);
         Assert.Equal(1, perf.Metrics.WinningTrades);
         Assert.Equal(100m, perf.Metrics.WinRatePercent);
+        Assert.Equal(3000m, perf.Metrics.RealizedPnL);
+        Assert.Null(perf.Metrics.ProfitFactor);
+        Assert.Null(perf.Metrics.AvgHoldingPeriodDays);
 
         // Daily report generation
         var report = await service.GenerateDailyReportAsync(portfolio.Id, new DateOnly(2026, 3, 2), 500, 1);

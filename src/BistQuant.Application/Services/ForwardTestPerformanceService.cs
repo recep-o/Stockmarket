@@ -11,6 +11,30 @@ namespace BistQuant.Application.Services;
 
 public class ForwardTestPerformanceService : IForwardTestPerformanceService
 {
+    // Quantity-weighted FIFO duration; unavailable when no matched history exists.
+    private static double? CalculateHoldingPeriod(IEnumerable<PaperTrade> trades)
+    {
+        var lots = new Dictionary<int, List<(decimal Quantity, DateTime Date)>>();
+        decimal matched = 0;
+        double weightedDays = 0;
+        foreach (var trade in trades.OrderBy(t => t.ExecutedAt).ThenBy(t => t.Id))
+        {
+            if (!lots.TryGetValue(trade.SymbolId, out var queue)) lots[trade.SymbolId] = queue = new();
+            if (trade.Side == OrderSide.Buy) { queue.Add((trade.Quantity, trade.ExecutedAt)); continue; }
+            var remaining = trade.Quantity;
+            while (remaining > 0 && queue.Count > 0)
+            {
+                var lot = queue[0];
+                var quantity = Math.Min(remaining, lot.Quantity);
+                matched += quantity;
+                weightedDays += (double)quantity * (trade.ExecutedAt - lot.Date).TotalDays;
+                remaining -= quantity;
+                if (quantity == lot.Quantity) queue.RemoveAt(0);
+                else queue[0] = (lot.Quantity - quantity, lot.Date);
+            }
+        }
+        return matched > 0 ? weightedDays / (double)matched : null;
+    }
     private readonly IApplicationDbContext _context;
     private readonly IConfiguration _configuration;
     private readonly IEnumerable<INotificationProvider> _notificationProviders;
@@ -49,19 +73,19 @@ public class ForwardTestPerformanceService : IForwardTestPerformanceService
         decimal cash = portfolio.CashBalance;
         decimal openPositionValue = portfolio.Positions.Where(p => p.Quantity > 0).Sum(p => p.Quantity * p.CurrentPrice);
         decimal equity = cash + openPositionValue;
-        decimal realizedPnL = trades.Sum(t => t.RealizedPnL) - trades.Sum(t => t.Commission);
+        decimal realizedPnL = trades.Sum(t => t.RealizedPnL);
         decimal unrealizedPnL = portfolio.Positions.Where(p => p.Quantity > 0).Sum(p => (p.CurrentPrice - p.AveragePrice) * p.Quantity);
         decimal totalReturnPercent = initialCapital > 0 ? Math.Round(((equity - initialCapital) / initialCapital) * 100m, 2) : 0m;
 
         var closedTrades = trades.Where(t => t.RealizedPnL != 0 || t.Side == OrderSide.Sell).ToList();
-        int totalTrades = closedTrades.Count > 0 ? closedTrades.Count : trades.Count;
+        int totalTrades = closedTrades.Count;
         int winningTrades = closedTrades.Count(t => t.RealizedPnL > 0);
         int losingTrades = closedTrades.Count(t => t.RealizedPnL < 0);
         decimal winRate = totalTrades > 0 ? Math.Round((decimal)winningTrades / totalTrades * 100m, 2) : 0m;
 
         decimal totalGains = closedTrades.Where(t => t.RealizedPnL > 0).Sum(t => t.RealizedPnL);
         decimal totalLosses = Math.Abs(closedTrades.Where(t => t.RealizedPnL < 0).Sum(t => t.RealizedPnL));
-        decimal profitFactor = totalLosses > 0 ? Math.Round(totalGains / totalLosses, 2) : (totalGains > 0 ? 99.99m : 0m);
+        decimal? profitFactor = totalLosses > 0 ? Math.Round(totalGains / totalLosses, 2) : null;
         decimal expectancy = totalTrades > 0 ? Math.Round(closedTrades.Sum(t => t.RealizedPnL) / totalTrades, 2) : 0m;
 
         // Daily Reports for equity curve & drawdown
@@ -80,7 +104,7 @@ public class ForwardTestPerformanceService : IForwardTestPerformanceService
             maxDrawdownPercent = Math.Round(((initialCapital - equity) / initialCapital) * 100m, 2);
         }
 
-        double avgHoldingPeriod = 3.5; // Average BIST swing holding days baseline
+        double? avgHoldingPeriod = CalculateHoldingPeriod(trades);
 
         var metrics = new PerformanceMetricDto(
             initialCapital,
@@ -129,7 +153,7 @@ public class ForwardTestPerformanceService : IForwardTestPerformanceService
             int bCount = bracketTrades.Count;
             int bWins = bracketTrades.Count(t => t.RealizedPnL > 0);
             decimal bWinRate = bCount > 0 ? Math.Round((decimal)bWins / bCount * 100m, 2) : 0m;
-            decimal bPnL = bracketTrades.Sum(t => t.RealizedPnL) - bracketTrades.Sum(t => t.Commission);
+            decimal bPnL = bracketTrades.Sum(t => t.RealizedPnL);
             decimal bProfit = bracketTrades.Where(t => t.RealizedPnL > 0).Sum(t => t.RealizedPnL);
 
             scoreBreakdown.Add(new ScoreBracketBreakdownDto(b, bCount, bWins, bWinRate, Math.Round(bPnL, 2), Math.Round(bProfit, 2)));
@@ -150,7 +174,7 @@ public class ForwardTestPerformanceService : IForwardTestPerformanceService
                 int count = g.Count();
                 int wins = g.Count(t => t.RealizedPnL > 0);
                 decimal wr = count > 0 ? Math.Round((decimal)wins / count * 100m, 2) : 0m;
-                decimal pnl = g.Sum(t => t.RealizedPnL) - g.Sum(t => t.Commission);
+                decimal pnl = g.Sum(t => t.RealizedPnL);
                 return new StrategyBreakdownDto(g.Key, count, wr, Math.Round(pnl, 2));
             })
             .ToList();
@@ -163,7 +187,7 @@ public class ForwardTestPerformanceService : IForwardTestPerformanceService
                 int count = g.Count();
                 int wins = g.Count(t => t.RealizedPnL > 0);
                 decimal wr = count > 0 ? Math.Round((decimal)wins / count * 100m, 2) : 0m;
-                decimal pnl = g.Sum(t => t.RealizedPnL) - g.Sum(t => t.Commission);
+                decimal pnl = g.Sum(t => t.RealizedPnL);
                 return new SymbolBreakdownDto(g.Key, count, wr, Math.Round(pnl, 2));
             })
             .OrderByDescending(s => s.RealizedPnL)
@@ -176,7 +200,7 @@ public class ForwardTestPerformanceService : IForwardTestPerformanceService
             .Select(g =>
             {
                 int count = g.Count();
-                decimal pnl = g.Sum(t => t.RealizedPnL) - g.Sum(t => t.Commission);
+                decimal pnl = g.Sum(t => t.RealizedPnL);
                 decimal ret = initialCapital > 0 ? Math.Round((pnl / initialCapital) * 100m, 2) : 0m;
                 return new MonthlyBreakdownDto(g.Key, count, Math.Round(pnl, 2), ret);
             })
@@ -264,7 +288,7 @@ public class ForwardTestPerformanceService : IForwardTestPerformanceService
             .Where(t => t.PortfolioId == portfolioId && t.ExecutedAt >= startOfDay && t.ExecutedAt <= endOfDay)
             .ToListAsync(cancellationToken);
 
-        decimal dayRealized = dayTrades.Sum(t => t.RealizedPnL) - dayTrades.Sum(t => t.Commission);
+        decimal dayRealized = dayTrades.Sum(t => t.RealizedPnL);
         decimal unrealized = portfolio.Positions.Where(p => p.Quantity > 0).Sum(p => (p.CurrentPrice - p.AveragePrice) * p.Quantity);
 
         var bulletin = await _context.MarketDataImports

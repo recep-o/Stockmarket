@@ -39,6 +39,11 @@ public class GlobalExceptionHandlingMiddleware
 
         switch (exception)
         {
+            case Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException:
+                statusCode = HttpStatusCode.Conflict;
+                code = "CONCURRENT_UPDATE";
+                message = "The record changed during this request. Reload before retrying.";
+                break;
             case ValidationException validationEx:
                 statusCode = HttpStatusCode.BadRequest;
                 code = "VALIDATION_ERROR";
@@ -89,7 +94,6 @@ public class GlobalExceptionHandlingMiddleware
                 break;
 
             default:
-                message = exception.Message;
                 break;
         }
 

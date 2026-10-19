@@ -11,7 +11,7 @@ namespace BistQuant.Application.Services;
 
 public interface IBacktestEngine
 {
-    Task<BacktestRunDto> RunBacktestAsync(BacktestRunRequest request, CancellationToken cancellationToken = default);
+    Task<BacktestRunDto> RunBacktestAsync(BacktestRunRequest request, CancellationToken cancellationToken = default, long? userId = null);
 
     Task<BacktestRunDto?> GetBacktestByIdAsync(long id, CancellationToken cancellationToken = default);
 
@@ -40,12 +40,17 @@ public class BacktestEngine : IBacktestEngine
         _logger = logger;
     }
 
-    public async Task<BacktestRunDto> RunBacktestAsync(BacktestRunRequest request, CancellationToken cancellationToken = default)
+    public async Task<BacktestRunDto> RunBacktestAsync(BacktestRunRequest request, CancellationToken cancellationToken = default, long? userId = null)
     {
+        if (string.IsNullOrWhiteSpace(request.Symbol) || request.InitialCapital <= 0
+            || request.CommissionRate < 0 || request.CommissionRate >= 1
+            || request.SlippageRate < 0 || request.SlippageRate >= 1
+            || !Enum.IsDefined(request.Timeframe) || request.StartDate > request.EndDate)
+            throw new ArgumentException("Invalid backtest symbol, period, capital or costs.");
         var targetSymbol = request.Symbol.ToUpperInvariant();
         var symbolEntities = await _context.Symbols
             .AsNoTracking()
-            .Where(s => s.IsActive && (targetSymbol == "ALL" || s.Ticker == targetSymbol))
+            .Where(s => s.IsActive && (targetSymbol == "ALL" || s.Ticker == targetSymbol)).OrderBy(s => s.Ticker)
             .ToListAsync(cancellationToken);
 
         if (symbolEntities.Count == 0)
@@ -64,9 +69,12 @@ public class BacktestEngine : IBacktestEngine
         {
             strategy = await _context.Strategies
                 .Include(s => s.Rules)
-                .FirstOrDefaultAsync(cancellationToken);
+                .FirstOrDefaultAsync(s => s.UserId == null, cancellationToken);
         }
 
+        if (request.StrategyId.HasValue && strategy == null) throw new ArgumentException("Strategy not found.");
+        if (strategy?.UserId != null && strategy.UserId != userId)
+            throw new UnauthorizedAccessException("This strategy belongs to another user.");
         if (strategy == null)
         {
             strategy = new Strategy
@@ -82,6 +90,7 @@ public class BacktestEngine : IBacktestEngine
 
         var run = new BacktestRun
         {
+            UserId = userId,
             StrategyId = strategy.Id,
             SymbolList = request.Symbol,
             Timeframe = request.Timeframe,
@@ -113,6 +122,10 @@ public class BacktestEngine : IBacktestEngine
                     .OrderBy(p => p.Timestamp)
                     .ToListAsync(cancellationToken);
 
+                var warmup = await _context.PriceBars.AsNoTracking()
+                    .Where(p => p.SymbolId == sym.Id && p.Timeframe == request.Timeframe && p.Timestamp < run.StartDate)
+                    .OrderByDescending(p => p.Timestamp).Take(220).ToListAsync(cancellationToken);
+                bars = warmup.OrderBy(p => p.Timestamp).Concat(bars).ToList();
                 if (bars.Count < 25) continue;
 
                 var snapshots = IndicatorCalculators.CalculateSnapshots(bars, sym.Id, request.Timeframe);
@@ -139,7 +152,7 @@ public class BacktestEngine : IBacktestEngine
 
             // Global chronological timeline
             var allTimestamps = symbolDataList
-                .SelectMany(s => s.Bars.Select(b => b.Timestamp))
+                .SelectMany(s => s.Bars.Select(b => b.Timestamp)).Where(t => t >= run.StartDate && t <= run.EndDate)
                 .Distinct()
                 .OrderBy(t => t)
                 .ToList();
@@ -158,7 +171,7 @@ public class BacktestEngine : IBacktestEngine
                 {
                     if (symData.DateToIndex.TryGetValue(currentTimestamp, out int barIdx))
                     {
-                        latestPrices[symData.Symbol.Id] = symData.Bars[barIdx].Close;
+                        latestPrices[symData.Symbol.Id] = symData.Bars[barIdx].Open;
                     }
                 }
 
@@ -210,7 +223,8 @@ public class BacktestEngine : IBacktestEngine
                         }
                     }
                 }
-                pendingEntries.Clear();
+                foreach (var symData in symbolDataList)
+                    if (symData.DateToIndex.ContainsKey(currentTimestamp)) pendingEntries.Remove(symData.Symbol.Id);
 
                 // 3. Evaluate exit conditions on current bar for open positions
                 foreach (var (symId, pos) in openPositions.ToList())
@@ -240,7 +254,7 @@ public class BacktestEngine : IBacktestEngine
                         exitPrice = Math.Round(pos.TakeProfit * (1m - request.SlippageRate), 2);
                         exitReason = "TakeProfit";
                     }
-                    else if (isLastTimestamp)
+                    else if (barIdx == symData.Bars.Count - 1)
                     {
                         exitTriggered = true;
                         exitPrice = Math.Round(bar.Close * (1m - request.SlippageRate), 2);
@@ -308,6 +322,9 @@ public class BacktestEngine : IBacktestEngine
                     }
                 }
 
+                foreach (var symData in symbolDataList)
+                    if (symData.DateToIndex.TryGetValue(currentTimestamp, out var closeIndex))
+                        latestPrices[symData.Symbol.Id] = symData.Bars[closeIndex].Close;
                 // 5. Compute Portfolio Equity at current timestamp
                 decimal currentPositionsValue = openPositions.Sum(p => p.Value.Quantity * latestPrices.GetValueOrDefault(p.Key, p.Value.EntryPrice));
                 decimal totalEquity = cash + currentPositionsValue;

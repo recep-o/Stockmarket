@@ -7,7 +7,8 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Serilog;
 
-var builder = WebApplication.CreateBuilder(args);
+var bootstrapAdmin = args.Contains("--bootstrap-admin", StringComparer.Ordinal);
+var builder = WebApplication.CreateBuilder(args.Where(a => a != "--bootstrap-admin").ToArray());
 
 // Configure Serilog structured logging
 Log.Logger = new LoggerConfiguration()
@@ -76,6 +77,10 @@ if (string.IsNullOrWhiteSpace(jwtKey))
     builder.Configuration["Jwt:Key"] = jwtKey;
 }
 
+if (!builder.Environment.IsDevelopment() &&
+    (System.Text.Encoding.UTF8.GetByteCount(jwtKey) < 32 || jwtKey.Contains("DEV_ONLY", StringComparison.OrdinalIgnoreCase)))
+    throw new InvalidOperationException("Production requires a unique JWT key of at least 32 bytes.");
+
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "BistQuantApi";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "BistQuantClient";
 
@@ -131,6 +136,12 @@ using (var scope = app.Services.CreateScope())
     var dbContext = scope.ServiceProvider.GetRequiredService<BistQuantDbContext>();
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
     await DatabaseInitializer.InitializeDatabaseAsync(dbContext, logger, app.Environment.IsDevelopment());
+    if (bootstrapAdmin)
+    {
+        await BistQuant.API.Extensions.AdminBootstrap.CreateAsync(scope.ServiceProvider, builder.Configuration);
+        Log.CloseAndFlush();
+        return;
+    }
 }
 
 // Global Exception Handling Middleware
@@ -193,6 +204,7 @@ try
 catch (Exception ex)
 {
     Log.Fatal(ex, "Host terminated unexpectedly");
+    throw;
 }
 finally
 {

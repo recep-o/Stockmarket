@@ -63,6 +63,16 @@ public class MarketScanScheduler : IMarketScanScheduler
     {
         var dueList = new List<Timeframe>();
 
+        // EOD feeds can catch up a published session after restart, including weekends.
+        var capabilities = GetCapabilities();
+        if (capabilities?.RequiresSessionClosure == true && IsTimeframeEnabled(Timeframe.Daily))
+        {
+            var session = LatestPublishedSession(_sessionCalendar, asOfUtc);
+            var publication = _sessionCalendar.GetBulletinPublicationTimeUtc(session);
+            if (!lastCompletedMap.TryGetValue(Timeframe.Daily, out var completed) || completed < publication)
+                dueList.Add(Timeframe.Daily);
+        }
+
         // Invariant: Do NOT trigger weekend or market holiday scans.
         if (!_sessionCalendar.IsTradingDay(asOfUtc))
         {
@@ -112,7 +122,7 @@ public class MarketScanScheduler : IMarketScanScheduler
         }
 
         // 3. Daily: runs after BIST market close and finalization / bulletin publication window
-        if (IsTimeframeEnabled(Timeframe.Daily))
+        if (capabilities?.RequiresSessionClosure != true && IsTimeframeEnabled(Timeframe.Daily))
         {
             var sessionDate = DateOnly.FromDateTime(localNow);
             var caps = GetCapabilities();
@@ -130,6 +140,14 @@ public class MarketScanScheduler : IMarketScanScheduler
         }
 
         return dueList;
+    }
+
+    public static DateOnly LatestPublishedSession(IMarketSessionCalendar calendar, DateTime asOfUtc)
+    {
+        var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(asOfUtc, DateTimeKind.Utc), calendar.MarketTimeZone));
+        while (!calendar.IsTradingDay(date) || asOfUtc < calendar.GetBulletinPublicationTimeUtc(date))
+            date = date.AddDays(-1);
+        return date;
     }
 
     public TimeSpan GetNextCheckInterval()

@@ -5,6 +5,7 @@ namespace BistQuant.Domain.Entities;
 
 public class BacktestRun : BaseEntity<long>
 {
+    public long? UserId { get; set; }
     public int StrategyId { get; set; }
     public Strategy Strategy { get; set; } = null!;
 

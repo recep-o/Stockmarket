@@ -114,8 +114,7 @@ public class Worker : BackgroundService
                 var bulletinProvider = scope.ServiceProvider.GetService<IBistDailyBulletinMarketDataProvider>();
                 if (bulletinProvider != null)
                 {
-                    var localNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Utc), _sessionCalendar.MarketTimeZone);
-                    var sessionDate = DateOnly.FromDateTime(localNow);
+                    var sessionDate = BistQuant.Application.Services.MarketData.MarketScanScheduler.LatestPublishedSession(_sessionCalendar, DateTime.UtcNow);
                     dailySessionDate = sessionDate;
 
                     if (_sessionCalendar.IsTradingDay(sessionDate))
@@ -140,7 +139,17 @@ public class Worker : BackgroundService
                         var paperService = scope.ServiceProvider.GetService<IPaperTradingService>();
                         if (paperService != null)
                         {
-                            dailyFilledCount = await paperService.ExecutePendingOrdersForSessionAsync(sessionDate, stoppingToken);
+                            // Reconcile pre-existing orders missed while offline. Never create historical orders.
+                            var missedSessions = await context.PaperOrders
+                                .Where(o => o.Status == OrderStatus.PendingNextSessionOpen && o.TargetExecutionSessionDate < sessionDate)
+                                .Select(o => o.TargetExecutionSessionDate!.Value).Distinct().OrderBy(d => d).ToListAsync(stoppingToken);
+                            foreach (var missedSession in missedSessions)
+                            {
+                                var missedImport = await bulletinProvider.ImportBulletinForDateAsync(missedSession, force: false, stoppingToken);
+                                if (missedImport.Status is MarketDataImportStatus.Success or MarketDataImportStatus.Skipped)
+                                    dailyFilledCount += await paperService.ExecutePendingOrdersForSessionAsync(missedSession, stoppingToken);
+                            }
+                            dailyFilledCount += await paperService.ExecutePendingOrdersForSessionAsync(sessionDate, stoppingToken);
                             _logger.LogInformation("Executed {FilledCount} pending T+1 paper orders for session {Date}.", dailyFilledCount, sessionDate);
                         }
                     }

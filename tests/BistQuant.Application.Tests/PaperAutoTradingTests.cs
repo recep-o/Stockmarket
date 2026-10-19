@@ -15,6 +15,10 @@ namespace BistQuant.Application.Tests;
 
 public class PaperAutoTradingTests
 {
+    private sealed class FixedClock(DateTime utc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(utc);
+    }
     private static BistQuantDbContext CreateDbContext()
     {
         var connection = new Microsoft.Data.Sqlite.SqliteConnection("DataSource=:memory:");
@@ -127,6 +131,8 @@ public class PaperAutoTradingTests
         context.PriceBars.Add(nextBar);
         await context.SaveChangesAsync();
 
+        paperService = new PaperTradingService(context, mockSignalEngine.Object, freshnessPolicy,
+            NullLogger<PaperTradingService>.Instance, clock: new FixedClock(nextSessionDate.ToDateTime(new TimeOnly(16, 0), DateTimeKind.Utc)));
         int filled = await paperService.ExecutePendingOrdersForSessionAsync(nextSessionDate);
 
         // Assert 3: Order filled at official OPEN price 205m
@@ -248,7 +254,7 @@ public class PaperAutoTradingTests
     }
 
     [Fact]
-    public async Task TPlus1_Execution_FillsAt_ExactSessionOpenUtc_0700_AndPreventsDoubleFill()
+    public async Task TPlus1_Execution_ReconcilesOpeningPriceAfterPublication_AndPreventsDoubleFill()
     {
         using var context = CreateDbContext();
         var freshnessPolicy = CreateFreshnessPolicy();
@@ -301,6 +307,7 @@ public class PaperAutoTradingTests
             PortfolioId = portfolio.Id,
             SymbolId = symbol.Id,
             ClientOrderId = "TEST_ORDER_001",
+            CreatedAt = new DateTime(2026, 9, 7, 16, 0, 0, DateTimeKind.Utc),
             Side = OrderSide.Buy,
             Type = OrderType.Market,
             Status = OrderStatus.PendingNextSessionOpen,
@@ -326,12 +333,13 @@ public class PaperAutoTradingTests
         // Financial UTC timestamp verification: 10:00 Istanbul must equal 07:00 UTC
         Assert.NotNull(filledOrder.FilledAt);
         Assert.Equal(DateTimeKind.Utc, filledOrder.FilledAt.Value.Kind);
-        Assert.Equal(new DateTime(2026, 9, 8, 7, 0, 0, DateTimeKind.Utc), filledOrder.FilledAt.Value);
+        Assert.True(filledOrder.FilledAt.Value >= calendar.GetBulletinPublicationTimeUtc(targetSession));
 
         var trade = await context.PaperTrades.FirstOrDefaultAsync(t => t.PaperOrderId == filledOrder.Id);
         Assert.NotNull(trade);
         Assert.Equal(322.0m, trade.Price);
-        Assert.Equal(new DateTime(2026, 9, 8, 7, 0, 0, DateTimeKind.Utc), trade.ExecutedAt);
+        Assert.Equal(filledOrder.FilledAt.Value, trade.ExecutedAt);
+        Assert.Equal(322.483m, (await context.PaperPositions.SingleAsync()).AveragePrice);
 
         // Repeated execution must NOT double fill
         int secondExecutionCount = await paperService.ExecutePendingOrdersForSessionAsync(targetSession);
@@ -374,6 +382,7 @@ public class PaperAutoTradingTests
             PortfolioId = portfolio.Id,
             SymbolId = symbol.Id,
             ClientOrderId = "TEST_SUSP_001",
+            CreatedAt = new DateTime(2026, 9, 7, 16, 0, 0, DateTimeKind.Utc),
             Side = OrderSide.Buy,
             Type = OrderType.Market,
             Status = OrderStatus.PendingNextSessionOpen,
@@ -442,6 +451,7 @@ public class PaperAutoTradingTests
             PortfolioId = portfolio.Id,
             SymbolId = symbol.Id,
             ClientOrderId = "TEST_NOOPN_001",
+            CreatedAt = new DateTime(2026, 9, 7, 16, 0, 0, DateTimeKind.Utc),
             Side = OrderSide.Buy,
             Type = OrderType.Market,
             Status = OrderStatus.PendingNextSessionOpen,
@@ -458,5 +468,63 @@ public class PaperAutoTradingTests
         var updated = await context.PaperOrders.FindAsync(pendingOrder.Id);
         Assert.NotNull(updated);
         Assert.Equal(OrderStatus.Expired, updated.Status);
+    }
+
+    [Fact]
+    public async Task EodExit_IsPrecommitted_AndReconciledOnlyAfterPublication()
+    {
+        using var context = CreateDbContext();
+        var calendar = new BistMarketSessionCalendar(new ConfigurationBuilder().Build());
+        var signalDay = new DateOnly(2026, 9, 7);
+        var target = calendar.GetNextTradingDay(signalDay);
+        var user = new User { Email = "exit@test.com", DisplayName = "Exit" };
+        var symbol = new Symbol { Ticker = "EXIT", Name = "Exit", MarketId = 1, IsActive = true };
+        context.AddRange(user, symbol);
+        await context.SaveChangesAsync();
+        var portfolio = new PaperPortfolio { UserId = user.Id, InitialBalance = 1000, CashBalance = 0, IsAutoTradingEnabled = true };
+        context.Add(portfolio);
+        await context.SaveChangesAsync();
+        context.AddRange(
+            new PaperPosition { PortfolioId = portfolio.Id, SymbolId = symbol.Id, Quantity = 10, AveragePrice = 100.15m, CurrentPrice = 110 },
+            new PaperOrder { PortfolioId = portfolio.Id, SymbolId = symbol.Id, Side = OrderSide.Buy, Quantity = 10, Status = OrderStatus.Filled, TargetPrice = 105, StopLossPrice = 90 },
+            new PriceBar { SymbolId = symbol.Id, Timeframe = Timeframe.Daily, Timestamp = signalDay.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc), Open = 100, High = 111, Low = 99, Close = 110, Volume = 1000000 });
+        await context.SaveChangesAsync();
+        var fresh = new Mock<IMarketDataFreshnessPolicy>();
+        fresh.Setup(f => f.IsFresh(It.IsAny<PriceBar>())).Returns(true);
+        PaperTradingService Service(DateTime now) => new(context, new Mock<ISignalEngine>().Object, fresh.Object, NullLogger<PaperTradingService>.Instance, calendar, new FixedClock(now));
+        var service = Service(calendar.GetBulletinPublicationTimeUtc(signalDay).AddMinutes(1));
+        await service.AutoTradeScanAsync(portfolio.Id);
+        await service.AutoTradeScanAsync(portfolio.Id);
+        var exit = Assert.Single(await context.PaperOrders.Where(o => o.Side == OrderSide.Sell).ToListAsync());
+        Assert.Equal(target, exit.TargetExecutionSessionDate);
+        context.PriceBars.Add(new PriceBar { SymbolId = symbol.Id, Timeframe = Timeframe.Daily, Timestamp = target.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc), Open = 108, High = 112, Low = 100, Close = 111, Volume = 1000000 });
+        await context.SaveChangesAsync();
+        Assert.Equal(0, await Service(calendar.GetSessionOpenUtc(target)).ExecutePendingOrdersForSessionAsync(target));
+        Assert.Empty(await context.PaperTrades.ToListAsync());
+        var reconcile = Service(calendar.GetBulletinPublicationTimeUtc(target).AddMinutes(1));
+        Assert.Equal(1, await reconcile.ExecutePendingOrdersForSessionAsync(target));
+        Assert.Equal(0, await reconcile.ExecutePendingOrdersForSessionAsync(target));
+        Assert.Equal(1078.38m, portfolio.CashBalance);
+        Assert.Equal(76.88m, (await context.PaperTrades.SingleAsync()).RealizedPnL);
+        Assert.Equal(0, (await context.PaperPositions.SingleAsync()).Quantity);
+    }
+
+    [Fact]
+    public async Task CashConcurrencyToken_RejectsLostUpdateAcrossContexts()
+    {
+        using var context = CreateDbContext();
+        var user = new User { Email = "race@test.com", DisplayName = "Race" };
+        context.Add(user);
+        await context.SaveChangesAsync();
+        var portfolio = new PaperPortfolio { UserId = user.Id, CashBalance = 1000, InitialBalance = 1000 };
+        context.Add(portfolio);
+        await context.SaveChangesAsync();
+        using var other = new BistQuantDbContext(new DbContextOptionsBuilder<BistQuantDbContext>().UseSqlite(context.Database.GetDbConnection()).Options);
+        var stale = await other.PaperPortfolios.SingleAsync();
+        portfolio.CashBalance -= 600;
+        await context.SaveChangesAsync();
+        stale.CashBalance -= 700;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => other.SaveChangesAsync());
+        Assert.Equal(400m, await context.PaperPortfolios.Select(p => p.CashBalance).SingleAsync());
     }
 }

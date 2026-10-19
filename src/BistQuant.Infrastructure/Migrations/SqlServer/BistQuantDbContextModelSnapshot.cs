@@ -313,6 +313,9 @@ namespace BistQuant.Infrastructure.Migrations.SqlServer
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<long?>("UserId")
+                        .HasColumnType("bigint");
+
                     b.HasKey("Id");
 
                     b.HasIndex("StrategyId");
@@ -1005,6 +1008,7 @@ namespace BistQuant.Infrastructure.Migrations.SqlServer
                         .HasColumnType("bigint");
 
                     b.Property<byte>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("tinyint");
 
                     b.Property<decimal?>("StopLossPrice")
@@ -1060,6 +1064,7 @@ namespace BistQuant.Infrastructure.Migrations.SqlServer
                         .HasColumnType("int");
 
                     b.Property<decimal>("CashBalance")
+                        .IsConcurrencyToken()
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 

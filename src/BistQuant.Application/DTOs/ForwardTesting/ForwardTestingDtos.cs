@@ -9,10 +9,10 @@ public record PerformanceMetricDto(
     decimal UnrealizedPnL,
     decimal TotalReturnPercent,
     decimal WinRatePercent,
-    decimal ProfitFactor,
+    decimal? ProfitFactor,
     decimal Expectancy,
     decimal MaxDrawdownPercent,
-    double AvgHoldingPeriodDays,
+    double? AvgHoldingPeriodDays,
     int TotalTrades,
     int WinningTrades,
     int LosingTrades

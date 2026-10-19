@@ -57,6 +57,13 @@ public class AlertsController : ControllerBase
         return Ok(ApiResponse<bool>.Ok(true, "Alert deleted successfully."));
     }
 
+    [HttpPost("notifications/read")]
+    public async Task<ActionResult<ApiResponse<bool>>> MarkRead(CancellationToken cancellationToken)
+    {
+        await _alertEngine.MarkNotificationsReadAsync(GetUserId(), cancellationToken);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
     [HttpGet("notifications")]
     public async Task<ActionResult<ApiResponse<List<NotificationDto>>>> GetNotifications(CancellationToken cancellationToken = default)
     {

@@ -294,7 +294,7 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
         try
         {
             _logger.LogInformation("Attempting bulletin download from verified endpoint: {Url}", url);
-            response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken);
+            response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -309,6 +309,7 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
             return BulletinDownloadResult.ProviderUnavailable(date, 0, ex.Message);
         }
 
+        using var responseLifetime = response;
         sw.Stop();
         fetchAttempt.ElapsedMs = sw.ElapsedMilliseconds;
         fetchAttempt.HttpStatusCode = (int)response.StatusCode;
@@ -372,7 +373,19 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
             return BulletinDownloadResult.Failed(date, (int)response.StatusCode, $"Unexpected HTTP {(int)response.StatusCode}.");
         }
 
-        var rawBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        using var bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bodyTimeout.CancelAfter(TimeSpan.FromSeconds(30));
+        await using var body = await response.Content.ReadAsStreamAsync(bodyTimeout.Token);
+        using var boundedBody = new MemoryStream();
+        var buffer = new byte[81920];
+        int bytesRead;
+        while ((bytesRead = await body.ReadAsync(buffer, bodyTimeout.Token)) > 0)
+        {
+            if (boundedBody.Length + bytesRead > 50 * 1024 * 1024)
+                return BulletinDownloadResult.InvalidSourceContent(date, 200, "Bulletin exceeds the 50 MB download limit.");
+            boundedBody.Write(buffer, 0, bytesRead);
+        }
+        var rawBytes = boundedBody.ToArray();
         fetchAttempt.ContentLength = rawBytes.Length;
 
         if (rawBytes.Length == 0)
@@ -741,7 +754,7 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
             return schemaMismatchImport;
         }
 
-        if (parseResult.AcceptedRows == 0 && parseResult.Errors.Count > 0)
+        if (parseResult.AcceptedRows == 0)
         {
             var failedSchemaImport = new MarketDataImport
             {

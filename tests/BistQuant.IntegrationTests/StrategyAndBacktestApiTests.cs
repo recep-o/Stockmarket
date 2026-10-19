@@ -77,7 +77,7 @@ public class StrategyAndBacktestApiTests : IClassFixture<WebApplicationFactory<P
         Assert.NotEmpty(result.Data.Result.EquityCurve);
 
         // Verify trades endpoint
-        var tradesResponse = await _client.GetAsync($"/api/backtests/{result.Data.Id}/trades");
+        var tradesResponse = await client.GetAsync($"/api/backtests/{result.Data.Id}/trades");
         Assert.Equal(HttpStatusCode.OK, tradesResponse.StatusCode);
         var tradesResult = await tradesResponse.Content.ReadFromJsonAsync<ApiResponse<List<BacktestTradeDto>>>();
         Assert.NotNull(tradesResult);

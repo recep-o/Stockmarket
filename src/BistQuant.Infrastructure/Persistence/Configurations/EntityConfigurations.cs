@@ -274,7 +274,7 @@ public class PaperPortfolioConfiguration : IEntityTypeConfiguration<PaperPortfol
         builder.HasKey(p => p.Id);
         builder.Property(p => p.Name).HasMaxLength(100).IsRequired();
         builder.Property(p => p.InitialBalance).HasPrecision(18, 2);
-        builder.Property(p => p.CashBalance).HasPrecision(18, 2);
+        builder.Property(p => p.CashBalance).HasPrecision(18, 2).IsConcurrencyToken();
         builder.Property(p => p.AutoTradingMaxAllocationPercent).HasPrecision(10, 2);
 
         builder.HasOne(p => p.User)
@@ -312,6 +312,7 @@ public class PaperOrderConfiguration : IEntityTypeConfiguration<PaperOrder>
     public void Configure(EntityTypeBuilder<PaperOrder> builder)
     {
         builder.HasKey(o => o.Id);
+        builder.Property(o => o.Status).IsConcurrencyToken();
         builder.Property(o => o.ClientOrderId).HasMaxLength(100);
         builder.Property(o => o.Quantity).HasPrecision(18, 4);
         builder.Property(o => o.LimitPrice).HasPrecision(18, 4);

@@ -7,6 +7,7 @@ public static class IndicatorCalculators
     // --- Exponential Moving Average ---
     public static List<decimal?> CalculateEma(IReadOnlyList<decimal> prices, int period)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(period, 1);
         var result = new List<decimal?>(prices.Count);
         if (prices.Count < period)
         {
@@ -42,6 +43,7 @@ public static class IndicatorCalculators
     // --- Simple Moving Average ---
     public static List<decimal?> CalculateSma(IReadOnlyList<decimal> prices, int period)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(period, 1);
         var result = new List<decimal?>(prices.Count);
         for (int i = 0; i < prices.Count; i++)
         {
@@ -64,6 +66,7 @@ public static class IndicatorCalculators
     // --- Relative Strength Index (Wilder's Smoothing) ---
     public static List<decimal?> CalculateRsi(IReadOnlyList<decimal> prices, int period = 14)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(period, 1);
         var result = new List<decimal?>(prices.Count);
         if (prices.Count <= period)
         {
@@ -89,7 +92,7 @@ public static class IndicatorCalculators
         decimal avgGain = gainSum / period;
         decimal avgLoss = lossSum / period;
 
-        decimal rsi = avgLoss == 0 ? 100m : 100m - (100m / (1m + (avgGain / avgLoss)));
+        decimal rsi = avgLoss == 0 ? (avgGain == 0 ? 50m : 100m) : 100m - (100m / (1m + (avgGain / avgLoss)));
         result.Add(Math.Round(rsi, 2));
 
         for (int i = period + 1; i < prices.Count; i++)
@@ -101,7 +104,7 @@ public static class IndicatorCalculators
             avgGain = ((avgGain * (period - 1)) + gain) / period;
             avgLoss = ((avgLoss * (period - 1)) + loss) / period;
 
-            rsi = avgLoss == 0 ? 100m : 100m - (100m / (1m + (avgGain / avgLoss)));
+            rsi = avgLoss == 0 ? (avgGain == 0 ? 50m : 100m) : 100m - (100m / (1m + (avgGain / avgLoss)));
             result.Add(Math.Round(rsi, 2));
         }
 
@@ -111,6 +114,7 @@ public static class IndicatorCalculators
     // --- Average True Range (ATR) ---
     public static List<decimal?> CalculateAtr(IReadOnlyList<PriceBar> bars, int period = 14)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(period, 1);
         var result = new List<decimal?>(bars.Count);
         if (bars.Count < period)
         {
@@ -458,6 +462,7 @@ public static class IndicatorCalculators
     // --- Average Directional Index (ADX 14) ---
     public static List<decimal?> CalculateAdx(IReadOnlyList<PriceBar> bars, int period = 14)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(period, 1);
         var result = new List<decimal?>(bars.Count);
         if (bars.Count < period * 2)
         {
@@ -492,7 +497,7 @@ public static class IndicatorCalculators
 
         // Initial sum for first `period` bars
         decimal trSum = 0, plusDmSum = 0, minusDmSum = 0;
-        for (int i = 0; i < period; i++)
+        for (int i = 1; i <= period; i++)
         {
             trSum += trueRanges[i];
             plusDmSum += plusDms[i];
@@ -500,7 +505,7 @@ public static class IndicatorCalculators
         }
 
         var dxList = new List<decimal?>(bars.Count);
-        for (int i = 0; i < period - 1; i++)
+        for (int i = 0; i < period; i++)
         {
             dxList.Add(null);
         }
@@ -515,7 +520,7 @@ public static class IndicatorCalculators
         decimal dx = diSum > 0 ? Math.Abs(plusDi - minusDi) / diSum * 100m : 0m;
         dxList.Add(dx);
 
-        for (int i = period; i < bars.Count; i++)
+        for (int i = period + 1; i < bars.Count; i++)
         {
             trSmooth = trSmooth - (trSmooth / period) + trueRanges[i];
             plusDmSmooth = plusDmSmooth - (plusDmSmooth / period) + plusDms[i];

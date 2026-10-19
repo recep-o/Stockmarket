@@ -32,6 +32,8 @@ public class PaperTradingService : IPaperTradingService
     private readonly IMarketSessionCalendar? _sessionCalendar;
     private readonly ILogger<PaperTradingService> _logger;
 
+    private readonly TimeProvider _clock;
+
     private const decimal CommissionRate = 0.0015m; // 0.15%
 
     public PaperTradingService(
@@ -39,13 +41,14 @@ public class PaperTradingService : IPaperTradingService
         ISignalEngine signalEngine,
         IMarketDataFreshnessPolicy freshnessPolicy,
         ILogger<PaperTradingService> logger,
-        IMarketSessionCalendar? sessionCalendar = null)
+        IMarketSessionCalendar? sessionCalendar = null, TimeProvider? clock = null)
     {
         _context = context;
         _signalEngine = signalEngine;
         _freshnessPolicy = freshnessPolicy;
         _logger = logger;
         _sessionCalendar = sessionCalendar;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<PaperPortfolioDto> GetOrCreateDefaultPortfolioAsync(long userId, CancellationToken cancellationToken = default)
@@ -53,7 +56,7 @@ public class PaperTradingService : IPaperTradingService
         var portfolio = await _context.PaperPortfolios
             .Include(p => p.Positions)
             .ThenInclude(pos => pos.Symbol)
-            .FirstOrDefaultAsync(p => p.UserId == userId, cancellationToken);
+            .FirstOrDefaultAsync(p => p.UserId == userId && !p.IsForwardTest, cancellationToken);
 
         if (portfolio == null)
         {
@@ -171,6 +174,11 @@ public class PaperTradingService : IPaperTradingService
 
     public async Task<PaperTradeDto> ExecuteOrderAsync(CreatePaperOrderRequest request, CancellationToken cancellationToken = default)
     {
+        if (request.Quantity <= 0 || request.Quantity != decimal.Truncate(request.Quantity)
+            || string.IsNullOrWhiteSpace(request.Symbol) || !Enum.IsDefined(request.Side)
+            || !Enum.IsDefined(request.Type) || request.ClientOrderId?.Length > 100)
+            throw new ArgumentException("A valid symbol, side, type and positive whole-share quantity are required.");
+
         // 1. Idempotency check with ClientOrderId
         if (!string.IsNullOrWhiteSpace(request.ClientOrderId))
         {
@@ -179,18 +187,19 @@ public class PaperTradingService : IPaperTradingService
 
             if (existingOrder != null)
             {
+                var ticker = await _context.Symbols.Where(s => s.Id == existingOrder.SymbolId)
+                    .Select(s => s.Ticker).SingleAsync(cancellationToken);
+                if (!string.Equals(ticker, request.Symbol.Trim(), StringComparison.OrdinalIgnoreCase)
+                    || existingOrder.Side != request.Side || existingOrder.Type != request.Type
+                    || existingOrder.Quantity != request.Quantity || existingOrder.LimitPrice != request.LimitPrice)
+                    throw new InvalidOperationException("ClientOrderId already belongs to a different order.");
                 var existingTrade = await _context.PaperTrades
                     .Include(t => t.Symbol)
                     .FirstOrDefaultAsync(t => t.PaperOrderId == existingOrder.Id, cancellationToken);
 
                 if (existingTrade == null)
                 {
-                    // Fallback for legacy orders created before PaperOrderId was introduced
-                    existingTrade = await _context.PaperTrades
-                        .Include(t => t.Symbol)
-                        .Where(t => t.PortfolioId == request.PortfolioId && t.SymbolId == existingOrder.SymbolId)
-                        .OrderByDescending(t => t.ExecutedAt)
-                        .FirstOrDefaultAsync(cancellationToken);
+                    throw new InvalidOperationException("This order has no linked execution. It cannot be replayed as a new order.");
                 }
 
                 if (existingTrade != null)
@@ -218,6 +227,7 @@ public class PaperTradingService : IPaperTradingService
             .FirstOrDefaultAsync(p => p.Id == request.PortfolioId, cancellationToken);
 
         if (portfolio == null) throw new ArgumentException("Portfolio not found.");
+        if (portfolio.IsForwardTest) throw new InvalidOperationException("Forward-test portfolios accept only scheduled orders.");
 
         var symbol = await _context.Symbols
             .AsNoTracking()
@@ -274,7 +284,7 @@ public class PaperTradingService : IPaperTradingService
         }
 
         decimal totalOrderValue = executionPrice * request.Quantity;
-        decimal commission = totalOrderValue * CommissionRate;
+        decimal commission = Math.Round(totalOrderValue * CommissionRate, 2);
         decimal realizedPnL = 0;
 
         if (request.Side == OrderSide.Buy)
@@ -334,7 +344,7 @@ public class PaperTradingService : IPaperTradingService
             Quantity = request.Quantity,
             LimitPrice = request.LimitPrice,
             FilledPrice = executionPrice,
-            FilledAt = DateTime.UtcNow
+            FilledAt = _clock.GetUtcNow().UtcDateTime
         };
         _context.PaperOrders.Add(paperOrder);
 
@@ -349,7 +359,7 @@ public class PaperTradingService : IPaperTradingService
             Price = executionPrice,
             RealizedPnL = Math.Round(realizedPnL, 2),
             Commission = Math.Round(commission, 2),
-            ExecutedAt = DateTime.UtcNow,
+            ExecutedAt = _clock.GetUtcNow().UtcDateTime,
             SourceSignalId = paperOrder.SourceSignalId
         };
 
@@ -378,6 +388,7 @@ public class PaperTradingService : IPaperTradingService
             .FirstOrDefaultAsync(p => p.Id == portfolioId, cancellationToken);
 
         if (portfolio == null || !portfolio.IsAutoTradingEnabled) return;
+        await QueueExitOrdersAsync(portfolio, cancellationToken);
         if (portfolio.CashBalance <= 0) return;
 
         decimal portfolioEquity = portfolio.CashBalance + portfolio.Positions.Sum(p => p.Quantity * p.CurrentPrice);
@@ -396,11 +407,12 @@ public class PaperTradingService : IPaperTradingService
                 .Select(i => (DateOnly?)i.SessionDate)
                 .FirstOrDefaultAsync(cancellationToken);
 
+            if (!latestSessionDate.HasValue || activeSymbolsCount == 0) return;
             if (latestSessionDate.HasValue && activeSymbolsCount > 0)
             {
                 var sessionTimestamp = latestSessionDate.Value.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
                 var validBarsCount = await _context.PriceBars
-                    .CountAsync(p => p.Timeframe == Timeframe.Daily && p.Timestamp == sessionTimestamp, cancellationToken);
+                    .CountAsync(p => p.Symbol.IsActive && p.Timeframe == Timeframe.Daily && p.Timestamp == sessionTimestamp, cancellationToken);
 
                 decimal coverage = (decimal)validBarsCount / activeSymbolsCount;
                 if (coverage < 0.95m)
@@ -427,12 +439,13 @@ public class PaperTradingService : IPaperTradingService
             }
         }
 
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
 
         var candidateSignals = await _context.Signals
             .Include(s => s.Symbol)
             .Where(s => s.Score >= portfolio.AutoTradingMinScore 
                      && s.Timeframe == Timeframe.Daily 
+                     && !s.IsSuperseded && (s.SignalType == SignalType.Buy || s.SignalType == SignalType.StrongBuy)
                      && s.ExpiresAt > now 
                      && s.Symbol.IsActive)
             .OrderByDescending(s => s.CreatedAt)
@@ -537,12 +550,16 @@ public class PaperTradingService : IPaperTradingService
                 var sigSessionDate = sig.SourceSessionDate ?? DateOnly.FromDateTime(latestBar.Timestamp);
                 var targetExecutionDate = _sessionCalendar?.GetNextTradingDay(sigSessionDate) ?? sigSessionDate.AddDays(1);
 
-                // In T+1 EOD forward testing, market orders are submitted for execution at the NEXT trading session's open.
+                // Precommit before the target open; reconciliation happens after bulletin publication.
+                var targetOpen = _sessionCalendar?.GetSessionOpenUtc(targetExecutionDate)
+                    ?? targetExecutionDate.ToDateTime(new TimeOnly(7, 0), DateTimeKind.Utc);
+                if (_clock.GetUtcNow().UtcDateTime >= targetOpen) continue;
                 var pendingOrder = new PaperOrder
                 {
                     PortfolioId = portfolio.Id,
                     SymbolId = sig.SymbolId,
                     ClientOrderId = clientOrderId,
+                    CreatedAt = _clock.GetUtcNow().UtcDateTime,
                     Side = OrderSide.Buy,
                     Type = OrderType.Market,
                     Status = OrderStatus.PendingNextSessionOpen,
@@ -568,6 +585,41 @@ public class PaperTradingService : IPaperTradingService
         }
     }
 
+    private async Task QueueExitOrdersAsync(PaperPortfolio portfolio, CancellationToken cancellationToken)
+    {
+        // EOD stop/target decisions precommit a sell at the NEXT session open.
+        // No intraday price ordering is inferred from daily high/low.
+        foreach (var position in portfolio.Positions.Where(p => p.Quantity > 0))
+        {
+            var bar = await _context.PriceBars.AsNoTracking()
+                .Where(b => b.SymbolId == position.SymbolId && b.Timeframe == Timeframe.Daily)
+                .OrderByDescending(b => b.Timestamp).FirstOrDefaultAsync(cancellationToken);
+            if (bar == null || !_freshnessPolicy.IsFresh(bar)) continue;
+            var session = DateOnly.FromDateTime(bar.Timestamp);
+            var target = _sessionCalendar?.GetNextTradingDay(session) ?? session.AddDays(1);
+            var open = _sessionCalendar?.GetSessionOpenUtc(target) ?? target.ToDateTime(new TimeOnly(7, 0), DateTimeKind.Utc);
+            var publication = _sessionCalendar?.GetBulletinPublicationTimeUtc(session) ?? session.ToDateTime(new TimeOnly(15, 25), DateTimeKind.Utc);
+            var now = _clock.GetUtcNow().UtcDateTime;
+            if (now < publication || now >= open) continue;
+            var entry = await _context.PaperOrders.AsNoTracking()
+                .Where(o => o.PortfolioId == portfolio.Id && o.SymbolId == position.SymbolId && o.Side == OrderSide.Buy && o.Status == OrderStatus.Filled)
+                .OrderByDescending(o => o.Id).FirstOrDefaultAsync(cancellationToken);
+            if (entry == null) continue;
+            if (!(entry.StopLossPrice > 0 && bar.Close <= entry.StopLossPrice)
+                && !(entry.TargetPrice > 0 && bar.Close >= entry.TargetPrice)) continue;
+            var key = $"EXIT-{portfolio.Id}-{position.SymbolId}-{session:yyyyMMdd}";
+            if (await _context.PaperOrders.AnyAsync(o => o.PortfolioId == portfolio.Id && o.ClientOrderId == key, cancellationToken)) continue;
+            _context.PaperOrders.Add(new PaperOrder
+            {
+                PortfolioId = portfolio.Id, SymbolId = position.SymbolId, Quantity = position.Quantity,
+                Side = OrderSide.Sell, Type = OrderType.Market, Status = OrderStatus.PendingNextSessionOpen,
+                ClientOrderId = key, CreatedAt = now, SignalSessionDate = session,
+                TargetExecutionSessionDate = target, SourceSignalId = entry.SourceSignalId
+            });
+        }
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<int> ExecutePendingOrdersForSessionAsync(DateOnly sessionDate, CancellationToken cancellationToken = default)
     {
         // Strictly execute only orders targeted for this specific session date
@@ -576,9 +628,12 @@ public class PaperTradingService : IPaperTradingService
             .ThenInclude(p => p.Positions)
             .Include(o => o.Symbol)
             .Where(o => o.Status == OrderStatus.PendingNextSessionOpen && o.TargetExecutionSessionDate == sessionDate)
+            .OrderBy(o => o.Id)
             .ToListAsync(cancellationToken);
 
-        if (!pendingOrders.Any()) return 0;
+        var publishedAt = _sessionCalendar?.GetBulletinPublicationTimeUtc(sessionDate)
+            ?? sessionDate.ToDateTime(new TimeOnly(15, 25), DateTimeKind.Utc);
+        if (_clock.GetUtcNow().UtcDateTime < publishedAt) return 0;
 
         int filledCount = 0;
         var barTimestampUtc = sessionDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
@@ -603,6 +658,15 @@ public class PaperTradingService : IPaperTradingService
 
         foreach (var order in pendingOrders)
         {
+            var publicationUtc = _sessionCalendar?.GetBulletinPublicationTimeUtc(sessionDate)
+                ?? barTimestampUtc.AddHours(15).AddMinutes(25);
+            if (_clock.GetUtcNow().UtcDateTime < publicationUtc) continue;
+            if (order.CreatedAt >= fillTimestampUtc || !Enum.IsDefined(order.Side) || order.Quantity <= 0)
+            {
+                order.Status = OrderStatus.Cancelled;
+                order.CancellationReason = "Order was not committed before session open or is invalid.";
+                continue;
+            }
             var bar = await _context.PriceBars
                 .AsNoTracking()
                 .FirstOrDefaultAsync(b => b.SymbolId == order.SymbolId && b.Timeframe == Timeframe.Daily && b.Timestamp == barTimestampUtc, cancellationToken);
@@ -623,6 +687,24 @@ public class PaperTradingService : IPaperTradingService
             }
 
             decimal fillPrice = bar.Open;
+            decimal realizedPnL = 0;
+            if (order.Side == OrderSide.Sell)
+            {
+                var held = order.Portfolio.Positions.FirstOrDefault(p => p.SymbolId == order.SymbolId);
+                if (held == null || held.Quantity < order.Quantity)
+                {
+                    order.Status = OrderStatus.Cancelled;
+                    order.CancellationReason = "Insufficient position quantity.";
+                    continue;
+                }
+                decimal proceeds = order.Quantity * fillPrice - Math.Round(order.Quantity * fillPrice * CommissionRate, 2);
+                realizedPnL = proceeds - order.Quantity * held.AveragePrice;
+                order.Portfolio.CashBalance += proceeds;
+                held.Quantity -= order.Quantity;
+                held.CurrentPrice = bar.Close;
+            }
+            else
+            {
             decimal totalCost = (order.Quantity * fillPrice) + Math.Round(order.Quantity * fillPrice * CommissionRate, 2);
 
             if (order.Portfolio.CashBalance < totalCost)
@@ -646,7 +728,7 @@ public class PaperTradingService : IPaperTradingService
                     PortfolioId = order.PortfolioId,
                     SymbolId = order.SymbolId,
                     Quantity = order.Quantity,
-                    AveragePrice = fillPrice,
+                    AveragePrice = Math.Round(totalCost / order.Quantity, 4),
                     CurrentPrice = bar.Close
                 };
                 _context.PaperPositions.Add(position);
@@ -656,9 +738,11 @@ public class PaperTradingService : IPaperTradingService
             {
                 var oldQty = position.Quantity;
                 var newQty = oldQty + order.Quantity;
-                position.AveragePrice = Math.Round(((oldQty * position.AveragePrice) + (order.Quantity * fillPrice)) / newQty, 4);
+                position.AveragePrice = Math.Round(((oldQty * position.AveragePrice) + totalCost) / newQty, 4);
                 position.Quantity = newQty;
                 position.CurrentPrice = bar.Close;
+            }
+
             }
 
             // Create trade
@@ -670,16 +754,16 @@ public class PaperTradingService : IPaperTradingService
                 Side = order.Side,
                 Quantity = order.Quantity,
                 Price = fillPrice,
-                RealizedPnL = 0,
+                RealizedPnL = Math.Round(realizedPnL, 2),
                 Commission = Math.Round(order.Quantity * fillPrice * CommissionRate, 2),
-                ExecutedAt = fillTimestampUtc,
+                ExecutedAt = _clock.GetUtcNow().UtcDateTime,
                 SourceSignalId = order.SourceSignalId
             };
             _context.PaperTrades.Add(trade);
 
             order.Status = OrderStatus.Filled;
             order.FilledPrice = fillPrice;
-            order.FilledAt = fillTimestampUtc;
+            order.FilledAt = trade.ExecutedAt;
             order.ExecutedSessionDate = sessionDate;
             filledCount++;
 
@@ -714,7 +798,7 @@ public class PaperTradingService : IPaperTradingService
         var portfolio = await _context.PaperPortfolios
             .Include(p => p.Positions)
             .ThenInclude(pos => pos.Symbol)
-            .FirstOrDefaultAsync(p => (p.UserId == userId || p.UserId == 1) && p.IsForwardTest, cancellationToken);
+            .FirstOrDefaultAsync(p => p.UserId == userId && p.IsForwardTest, cancellationToken);
 
         if (portfolio == null)
         {
@@ -726,7 +810,7 @@ public class PaperTradingService : IPaperTradingService
                 CashBalance = 100000m,
                 IsAutoTradingEnabled = true,
                 IsForwardTest = true,
-                ForwardTestStartDate = DateOnly.FromDateTime(DateTime.UtcNow),
+                ForwardTestStartDate = DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime),
                 AutoTradingMinScore = 75,
                 AutoTradingMaxAllocationPercent = 10.0m
             };

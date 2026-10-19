@@ -17,6 +17,11 @@ namespace BistQuant.IntegrationTests;
 
 public class BistDailyBulletinIntegrationTests
 {
+    private sealed class TestClock(DateTime utc) : TimeProvider
+    {
+        public DateTime Utc { get; set; } = utc;
+        public override DateTimeOffset GetUtcNow() => new(Utc);
+    }
     private static (BistQuantDbContext context, BistDailyBulletinMarketDataProvider provider, BistMarketSessionCalendar calendar, CorporateActionAdjustmentService corporateActions) CreateTestEnvironment()
     {
         var connection = new SqliteConnection("DataSource=:memory:");
@@ -180,8 +185,8 @@ public class BistDailyBulletinIntegrationTests
     {
         var (context, provider, calendar, _) = CreateTestEnvironment();
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var sessionDateT = today.AddDays(-1);
-        var sessionDateTPlus1 = today;
+        var sessionDateTPlus1 = calendar.IsTradingDay(today) ? today : calendar.GetPreviousTradingDay(today);
+        var sessionDateT = calendar.GetPreviousTradingDay(sessionDateTPlus1);
 
         // Day T bulletin ingestion
         var csvT = CreateSyntheticBulletinCsv(sessionDateT, 310.0m, 315.0m, 62.0m, 64.0m);
@@ -226,7 +231,8 @@ public class BistDailyBulletinIntegrationTests
         await context.SaveChangesAsync();
 
         var freshnessPolicy = new MarketDataFreshnessPolicy();
-        var paperService = new PaperTradingService(context, new DummySignalEngine(), freshnessPolicy, NullLogger<PaperTradingService>.Instance, calendar);
+        var clock = new TestClock(calendar.GetSessionOpenUtc(sessionDateTPlus1).AddHours(-1));
+        var paperService = new PaperTradingService(context, new DummySignalEngine(), freshnessPolicy, NullLogger<PaperTradingService>.Instance, calendar, clock);
 
         // Day T: auto trade scan creates PendingNextSessionOpen order
         await paperService.AutoTradeScanAsync(portfolio.Id);
@@ -248,6 +254,7 @@ public class BistDailyBulletinIntegrationTests
         }
 
         // Execute pending orders for session T+1
+        clock.Utc = calendar.GetBulletinPublicationTimeUtc(sessionDateTPlus1).AddMinutes(5);
         int filledCount = await paperService.ExecutePendingOrdersForSessionAsync(sessionDateTPlus1);
         Assert.Equal(1, filledCount);
 

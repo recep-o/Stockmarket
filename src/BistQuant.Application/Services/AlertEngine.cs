@@ -19,11 +19,20 @@ public interface IAlertEngine
 
     Task<bool> DeleteSubscriptionAsync(long id, long userId, CancellationToken cancellationToken = default);
 
+    Task MarkNotificationsReadAsync(long userId, CancellationToken cancellationToken = default);
+
     Task<List<NotificationDto>> GetRecentNotificationsAsync(long userId, CancellationToken cancellationToken = default);
 }
 
 public class AlertEngine : IAlertEngine
 {
+    public async Task MarkNotificationsReadAsync(long userId, CancellationToken cancellationToken = default)
+    {
+        var notifications = await _context.AlertNotifications
+            .Where(n => n.AlertSubscription.UserId == userId && !n.IsRead).ToListAsync(cancellationToken);
+        foreach (var notification in notifications) notification.IsRead = true;
+        await _context.SaveChangesAsync(cancellationToken);
+    }
     private readonly IApplicationDbContext _context;
     private readonly IEnumerable<INotificationProvider> _providers;
     private readonly ILogger<AlertEngine> _logger;
