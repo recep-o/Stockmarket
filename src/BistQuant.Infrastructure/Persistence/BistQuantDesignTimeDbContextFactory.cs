@@ -13,12 +13,12 @@ public class BistQuantDesignTimeDbContextFactory : IDesignTimeDbContextFactory<B
 
         if (provider == "sqlserver")
         {
-            optionsBuilder.UseSqlServer("Server=localhost;Database=BistQuant_Dev;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;",
+            optionsBuilder.UseSqlServer(Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection") ?? "Server=localhost;Database=BistQuant_Dev;Integrated Security=True;TrustServerCertificate=True;",
                 b => b.MigrationsAssembly(typeof(BistQuantDbContext).Assembly.FullName));
         }
         else
         {
-            optionsBuilder.UseSqlite("Data Source=bistquant_dev.db",
+            optionsBuilder.UseSqlite(Environment.GetEnvironmentVariable("ConnectionStrings__SqliteConnection") ?? "Data Source=bistquant_dev.db",
                 b => b.MigrationsAssembly(typeof(BistQuantDbContext).Assembly.FullName));
         }
 

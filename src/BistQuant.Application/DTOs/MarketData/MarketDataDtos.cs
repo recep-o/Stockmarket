@@ -20,5 +20,12 @@ public record PriceBarDto(
     decimal Low,
     decimal Close,
     decimal Volume,
-    decimal? AdjustedClose = null
+    decimal? AdjustedClose = null,
+    decimal? Ema20 = null,
+    decimal? Ema50 = null,
+    decimal? Ema200 = null,
+    decimal? Rsi = null,
+    decimal? Macd = null,
+    decimal? MacdSignal = null,
+    decimal? MacdHistogram = null
 );

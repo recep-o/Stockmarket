@@ -66,4 +66,17 @@ public class MarketDataApiTests : IClassFixture<WebApplicationFactory<Program>>
             Assert.True(bar.Volume >= 0);
         });
     }
+
+    [Fact]
+    public async Task ChartIndicators_HaveWarmupNulls_AndMatchClosingPriceCalculation()
+    {
+        var response = await _client.GetAsync("/api/market-data/THYAO/history?timeframe=Daily&includeIndicators=true");
+        response.EnsureSuccessStatusCode();
+        var bars = (await response.Content.ReadFromJsonAsync<ApiResponse<List<PriceBarDto>>>())!.Data!;
+        Assert.Null(bars[0].Ema20);
+        Assert.Null(bars[0].Rsi);
+        var expected = BistQuant.Application.Services.Indicators.IndicatorCalculators.CalculateEma(bars.Select(b => b.Close).ToArray(), 20);
+        Assert.Equal(expected.Last(), bars.Last().Ema20);
+        Assert.InRange(bars.Last().Rsi!.Value, 0m, 100m);
+    }
 }

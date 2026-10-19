@@ -145,6 +145,9 @@ public class BacktestEngine : IBacktestEngine
                 });
             }
 
+            if (!symbolDataList.Any(d => d.Bars.Any(b => b.Timestamp >= run.StartDate && b.Timestamp <= run.EndDate)))
+                throw new InvalidOperationException("No usable price history in the requested backtest range.");
+
             var equityCurve = new List<EquityPointDto>
             {
                 new(run.StartDate.ToString("yyyy-MM-dd"), cash, 0m)
@@ -343,7 +346,7 @@ public class BacktestEngine : IBacktestEngine
             // Calculate aggregate statistics
             int totalTrades = trades.Count;
             int winTrades = trades.Count(t => t.NetPnL > 0);
-            int lossTrades = trades.Count(t => t.NetPnL <= 0);
+            int lossTrades = trades.Count(t => t.NetPnL < 0);
             decimal winRate = totalTrades > 0 ? Math.Round((winTrades / (decimal)totalTrades) * 100m, 2) : 0m;
 
             decimal totalNetProfit = trades.Sum(t => t.NetPnL);
@@ -362,7 +365,7 @@ public class BacktestEngine : IBacktestEngine
 
             decimal netWins = trades.Where(t => t.NetPnL > 0).Sum(t => t.NetPnL);
             decimal netLosses = Math.Abs(trades.Where(t => t.NetPnL < 0).Sum(t => t.NetPnL));
-            decimal profitFactor = netLosses > 0 ? Math.Round(netWins / netLosses, 2) : (netWins > 0 ? 10.0m : 1.0m);
+            decimal profitFactor = netLosses > 0 ? Math.Round(netWins / netLosses, 2) : 0m;
 
             decimal avgWin = winTrades > 0 ? Math.Round(netWins / winTrades, 2) : 0m;
             decimal avgLoss = lossTrades > 0 ? Math.Round(netLosses / lossTrades, 2) : 0m;
@@ -456,7 +459,7 @@ public class BacktestEngine : IBacktestEngine
                     result.AnnualizedReturn,
                     avgWin,
                     avgLoss,
-                    profitFactor,
+                    lossTrades > 0 ? profitFactor : null,
                     result.MaxDrawdown,
                     sharpeRatio,
                     sortinoRatio,
@@ -502,7 +505,7 @@ public class BacktestEngine : IBacktestEngine
                 run.Result.AnnualizedReturn,
                 run.Result.AverageWin,
                 run.Result.AverageLoss,
-                run.Result.ProfitFactor,
+                run.Result.LosingTrades > 0 ? run.Result.ProfitFactor : null,
                 run.Result.MaxDrawdown,
                 run.Result.SharpeRatio,
                 run.Result.SortinoRatio,

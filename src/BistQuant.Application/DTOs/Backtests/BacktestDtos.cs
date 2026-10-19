@@ -43,7 +43,7 @@ public record BacktestResultDto(
     decimal AnnualizedReturn,
     decimal AverageWin,
     decimal AverageLoss,
-    decimal ProfitFactor,
+    decimal? ProfitFactor,
     decimal MaxDrawdown,
     decimal? SharpeRatio,
     decimal? SortinoRatio,

@@ -267,6 +267,40 @@ public class BistDailyBulletinIntegrationTests
         Assert.Equal(322.0m, trades[0].Price);
     }
 
+    [Fact]
+    public async Task FirstProductionImport_CreatesBistMarket_WithoutDemoSeed()
+    {
+        var (context, provider, _, _) = CreateTestEnvironment();
+        context.Markets.RemoveRange(context.Markets);
+        await context.SaveChangesAsync();
+        var date = new DateOnly(2026, 9, 7);
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(CreateSyntheticBulletinCsv(date, 310, 315, 62, 64)));
+        var result = await provider.ImportBulletinStreamAsync(date, "first.csv", stream);
+        Assert.Equal(MarketDataImportStatus.Success, result.Status);
+        var market = await context.Markets.SingleAsync();
+        Assert.Equal("BIST", market.Code);
+        Assert.All(await context.Symbols.ToListAsync(), symbol => Assert.Equal(market.Id, symbol.MarketId));
+        Assert.True(await context.PriceBars.AnyAsync());
+    }
+
+    [Fact]
+    public async Task InterruptedImport_RetriesSameHashWithoutUniqueConstraintFailure()
+    {
+        var (context, provider, _, _) = CreateTestEnvironment();
+        var date = new DateOnly(2026, 9, 7);
+        var bytes = Encoding.UTF8.GetBytes(CreateSyntheticBulletinCsv(date, 310, 315, 62, 64));
+        var first = await provider.ImportBulletinStreamAsync(date, "retry.csv", new MemoryStream(bytes));
+        first.Status = MarketDataImportStatus.Failed;
+        first.IsCurrent = false;
+        context.PriceBars.RemoveRange(context.PriceBars);
+        await context.SaveChangesAsync();
+        var retry = await provider.ImportBulletinStreamAsync(date, "retry.csv", new MemoryStream(bytes));
+        Assert.Equal(first.Id, retry.Id);
+        Assert.Equal(MarketDataImportStatus.Success, retry.Status);
+        Assert.Single(await context.MarketDataImports.ToListAsync());
+        Assert.True(await context.PriceBars.AnyAsync());
+    }
+
     [OfficialSmokeTestFact]
     [Trait("Category", "OfficialSmokeTest")]
     public async Task OfficialSampleBulletin_20260907_IngestsAccurately_AndVerifiesAselsAndThyao()

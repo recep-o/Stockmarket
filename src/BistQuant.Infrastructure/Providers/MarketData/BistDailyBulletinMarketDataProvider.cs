@@ -789,7 +789,7 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
         }
 
         var exactShaMatch = existingImports.FirstOrDefault(i => i.Sha256 == sha256);
-        if (exactShaMatch != null && exactShaMatch.Status == MarketDataImportStatus.Success && !force)
+        if (exactShaMatch != null && exactShaMatch.Status == MarketDataImportStatus.Success)
         {
             _logger.LogInformation(
                 "Bulletin for {Date} already contains revision with SHA256 {Sha256} (Rev #{Rev}). Skipping re-processing.",
@@ -798,7 +798,18 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
         }
 
         MarketDataImport import;
-        if (currentImport != null && currentImport.Sha256 != sha256)
+        if (exactShaMatch != null)
+        {
+            // Retry a failed/interrupted attempt using its existing unique content identity.
+            import = exactShaMatch;
+            import.Status = MarketDataImportStatus.Processing;
+            import.ErrorMessage = null;
+            import.DownloadedAt = DateTime.UtcNow;
+            import.RowsRead = parseResult.TotalRowsRead;
+            import.RowsAccepted = parseResult.AcceptedRows;
+            import.RowsRejected = parseResult.RejectedRows;
+        }
+        else if (currentImport != null && currentImport.Sha256 != sha256)
         {
             _logger.LogInformation(
                 "Bulletin REVISION detected for session {Date}. Old SHA: {OldSha}, New SHA: {NewSha}. Creating Revision #{Rev}.",
@@ -902,10 +913,14 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
                 var newStats = new List<DailyInstrumentMarketStats>();
                 var newBars = new List<PriceBar>();
 
-                var defaultMarketId = await _context.Markets
-                    .Select(m => m.Id)
-                    .FirstOrDefaultAsync(cancellationToken);
-                if (defaultMarketId == 0) defaultMarketId = 1;
+                var market = await _context.Markets.FirstOrDefaultAsync(m => m.Code == "BIST", cancellationToken);
+                if (market == null)
+                {
+                    market = new Market { Code = "BIST", Name = "Borsa Istanbul", Country = "Turkey", Currency = "TRY", Timezone = "Europe/Istanbul" };
+                    _context.Markets.Add(market);
+                    await _context.SaveChangesAsync(cancellationToken);
+                }
+                var defaultMarketId = market.Id;
 
                 foreach (var record in parseResult.Records)
                 {
@@ -1049,16 +1064,18 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
                 if (transaction != null)
                 {
                     await transaction.RollbackAsync(cancellationToken);
+                    await transaction.DisposeAsync();
+                    transaction = null;
                 }
 
-                // Invariant: Rollback preserves current revision
-                if (currentImport != null)
-                {
-                    currentImport.IsCurrent = true;
-                }
-                import.IsCurrent = false;
-                import.Status = MarketDataImportStatus.Failed;
-                import.ErrorMessage = $"Database transaction aborted and rolled back (0 partial bars): {ex.Message}";
+                // Discard tracked inserts/updates rolled back by the database before recording failure.
+                dbContext?.ChangeTracker.Clear();
+                var failed = await _context.MarketDataImports.SingleAsync(i => i.Id == import.Id, CancellationToken.None);
+                failed.IsCurrent = false;
+                failed.Status = MarketDataImportStatus.Failed;
+                failed.PriceBarsInserted = 0;
+                failed.PriceBarsUpdated = 0;
+                failed.ErrorMessage = $"Database transaction aborted and rolled back (0 partial bars): {ex.GetType().Name}";
                 await _context.SaveChangesAsync(CancellationToken.None);
                 throw;
             }
