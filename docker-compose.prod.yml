@@ -1,7 +1,7 @@
 # ==============================================================================
 # Production Docker Compose for BIST Quant Scanner
 # Enforces complete internal network isolation:
-# Only Nginx is exposed on ports 80/443. All database, cache, API and frontend
+# Only Nginx HTTP is exposed; terminate TLS at a configured external gateway. All database, cache, API and frontend
 # services are completely inaccessible from the public host network.
 # ==============================================================================
 services:
@@ -48,6 +48,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       DatabaseProvider: SqlServer
@@ -71,7 +77,8 @@ services:
     container_name: bistquant-worker-prod
     restart: always
     depends_on:
-      - bistquant-api
+      bistquant-api:
+        condition: service_healthy
     environment:
       DOTNET_ENVIRONMENT: Production
       DatabaseProvider: SqlServer
@@ -101,7 +108,6 @@ services:
     restart: always
     ports:
       - "${NGINX_PORT:-80}:80"
-      - "${NGINX_SSL_PORT:-443}:443"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:

@@ -1,0 +1,15 @@
+.git
+**/bin
+**/obj
+**/node_modules
+**/.next
+**/Logs
+**/TestResults
+**/playwright-report
+**/test-results
+**/*.db*
+**/.env*
+**/data
+.audit
+.setup
+scratch
