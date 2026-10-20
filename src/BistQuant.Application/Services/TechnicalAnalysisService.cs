@@ -84,8 +84,11 @@ public class TechnicalAnalysisService : ITechnicalAnalysisService
             .OrderByDescending(s => s.Timestamp)
             .FirstOrDefaultAsync(cancellationToken);
 
-        // If no snapshot exists yet, compute and persist it on-demand
-        if (snapshot == null)
+        var latestBarTime = await _context.PriceBars.AsNoTracking()
+            .Where(b => b.SymbolId == sym.Id && b.Timeframe == timeframe)
+            .MaxAsync(b => (DateTime?)b.Timestamp, cancellationToken);
+        // A newly imported session must not keep serving yesterday's indicators.
+        if (snapshot == null || snapshot.Timestamp < latestBarTime)
         {
             snapshot = await CalculateAndSaveSnapshotAsync(sym.Id, timeframe, cancellationToken);
         }

@@ -1042,6 +1042,26 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
                     _context.PriceBars.AddRange(newBars);
                 }
 
+                // Corrections and historical backfill change every later indicator seed.
+                var affectedIds = parseResult.Records.Select(r => symbolMap[r.Ticker].Id).Distinct().ToArray();
+                var staleSnapshots = await _context.IndicatorSnapshots
+                    .Where(s => affectedIds.Contains(s.SymbolId) && s.Timeframe == Timeframe.Daily && s.Timestamp >= barTimestampUtc)
+                    .ToListAsync(cancellationToken);
+                _context.IndicatorSnapshots.RemoveRange(staleSnapshots);
+                var staleSignals = await _context.Signals
+                    .Where(s => affectedIds.Contains(s.SymbolId) && s.Timeframe == Timeframe.Daily && s.SourceSessionDate >= sessionDate.Value)
+                    .ToListAsync(cancellationToken);
+                foreach (var signal in staleSignals) signal.IsSuperseded = true;
+                var staleSignalIds = staleSignals.Select(s => s.Id).ToArray();
+                var staleOrders = await _context.PaperOrders
+                    .Where(o => o.Status == OrderStatus.PendingNextSessionOpen && o.SourceSignalId.HasValue && staleSignalIds.Contains(o.SourceSignalId.Value))
+                    .ToListAsync(cancellationToken);
+                foreach (var order in staleOrders)
+                {
+                    order.Status = OrderStatus.Cancelled;
+                    order.CancellationReason = "Source history changed; a new decision is required before the target open.";
+                }
+
                 if (currentImport != null && import.IsRevision)
                 {
                     currentImport.IsCurrent = false;

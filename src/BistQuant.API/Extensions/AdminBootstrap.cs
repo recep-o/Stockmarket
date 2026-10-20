@@ -19,13 +19,13 @@ public static class AdminBootstrap
 
         await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-        await using var transaction = await db.Database.BeginTransactionAsync();
-        var auth = services.GetRequiredService<IAuthService>();
-        var created = await auth.RegisterAsync(new RegisterRequest(email, password, "Administrator"));
-        var user = await db.Users.SingleAsync(u => u.Id == created.UserId);
-        user.Role = "Admin";
-        await db.SaveChangesAsync();
-        await transaction.CommitAsync();
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var auth = services.GetRequiredService<IAuthService>();
+            var created = await auth.RegisterAsync(new RegisterRequest(email, password, "Administrator"));
+            var user = await db.Users.SingleAsync(u => u.Id == created.UserId);
+            user.Role = "Admin";
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
         });
         services.GetRequiredService<ILoggerFactory>().CreateLogger("AdminBootstrap").LogInformation("First administrator created. Remove bootstrap credentials from the environment.");
     }

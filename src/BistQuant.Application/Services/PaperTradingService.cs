@@ -178,6 +178,8 @@ public class PaperTradingService : IPaperTradingService
             || string.IsNullOrWhiteSpace(request.Symbol) || !Enum.IsDefined(request.Side)
             || !Enum.IsDefined(request.Type) || request.ClientOrderId?.Length > 100)
             throw new ArgumentException("A valid symbol, side, type and positive whole-share quantity are required.");
+        if (request.Type == OrderType.StopLoss)
+            throw new ArgumentException("Manual stop orders require an intraday trigger feed and are not supported by this EOD simulator.");
 
         // 1. Idempotency check with ClientOrderId
         if (!string.IsNullOrWhiteSpace(request.ClientOrderId))
@@ -423,10 +425,10 @@ public class PaperTradingService : IPaperTradingService
                 }
             }
 
-            // Safety Gate 2: Max daily loss limit (3.0% drawdown limit from initial balance / session baseline)
+            // Safety Gate 2: Maximum loss from initial balance (3.0%; not a daily reset)
             if (portfolio.InitialBalance > 0 && (portfolio.InitialBalance - portfolioEquity) > (portfolio.InitialBalance * 0.03m))
             {
-                _logger.LogWarning("Auto trading safety gate: Portfolio {PortfolioId} has hit max daily loss limit (3.0%). Current equity: {Equity:N2}, Initial: {Init:N2}. Halting orders.",
+                _logger.LogWarning("Auto trading safety gate: Portfolio {PortfolioId} has hit the loss limit from initial balance (3.0%). Current equity: {Equity:N2}, Initial: {Init:N2}. Halting orders.",
                     portfolio.Id, portfolioEquity, portfolio.InitialBalance);
                 return;
             }

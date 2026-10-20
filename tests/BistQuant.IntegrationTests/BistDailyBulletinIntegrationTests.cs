@@ -163,6 +163,12 @@ public class BistDailyBulletinIntegrationTests
             await provider.ImportBulletinStreamAsync(sessionDate, $"BUL_{sessionDate:yyyyMMdd}.csv", stream1);
         }
 
+        var symbolId = await context.Symbols.Where(s => s.Ticker == "THYAO").Select(s => s.Id).SingleAsync();
+        var oldSignal = new Signal { SymbolId = symbolId, Timeframe = Timeframe.Daily, SourceSessionDate = sessionDate, Price = 315, ExpiresAt = DateTime.UtcNow.AddDays(1) };
+        context.Signals.Add(oldSignal);
+        context.IndicatorSnapshots.Add(new IndicatorSnapshot { SymbolId = symbolId, Timeframe = Timeframe.Daily, Timestamp = sessionDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc), EMA20 = 315 });
+        await context.SaveChangesAsync();
+
         // Revision with updated close prices
         using (var stream2 = new MemoryStream(Encoding.UTF8.GetBytes(revisedCsv)))
         {
@@ -178,6 +184,8 @@ public class BistDailyBulletinIntegrationTests
             .Include(b => b.Symbol)
             .FirstAsync(b => b.Symbol.Ticker == "THYAO");
         Assert.Equal(318.0m, thyaoBar.Close);
+        Assert.True(oldSignal.IsSuperseded);
+        Assert.Empty(await context.IndicatorSnapshots.ToListAsync());
     }
 
     [Fact]

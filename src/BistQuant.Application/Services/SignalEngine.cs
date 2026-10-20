@@ -340,11 +340,14 @@ public class SignalEngine : ISignalEngine
 
         var signal = await _context.Signals
             .Include(s => s.Reasons)
-            .Where(s => s.SymbolId == sym.Id && s.Timeframe == timeframe)
+            .Where(s => s.SymbolId == sym.Id && s.Timeframe == timeframe && !s.IsSuperseded && s.ExpiresAt > DateTime.UtcNow)
             .OrderByDescending(s => s.CreatedAt)
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (signal == null)
+        var latestTimestamp = await _context.PriceBars.AsNoTracking()
+            .Where(b => b.SymbolId == sym.Id && b.Timeframe == timeframe)
+            .MaxAsync(b => (DateTime?)b.Timestamp, cancellationToken);
+        if (signal == null || (timeframe == Timeframe.Daily && latestTimestamp.HasValue && signal.SourceSessionDate != DateOnly.FromDateTime(latestTimestamp.Value)))
         {
             signal = await GenerateAndSaveSignalAsync(sym.Id, timeframe, null, cancellationToken);
         }

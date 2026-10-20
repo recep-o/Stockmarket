@@ -225,8 +225,14 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
 
                 try
                 {
+                    var prior = await context.MarketDataImports.AsNoTracking()
+                        .FirstOrDefaultAsync(i => i.SessionDate == sessionDate && i.IsCurrent && i.Status == MarketDataImportStatus.Success, cancellationToken);
                     var import = await provider.ImportBulletinForDateAsync(sessionDate, forceRevisionCheck, cancellationToken);
-                    if (import.Status == MarketDataImportStatus.Success)
+                    if (import.Status == MarketDataImportStatus.Success && prior?.Sha256 == import.Sha256)
+                    {
+                        job.SessionsSkipped++;
+                    }
+                    else if (import.Status == MarketDataImportStatus.Success)
                     {
                         job.SessionsCompleted++;
                         job.BarsInserted += import.PriceBarsInserted;
@@ -252,6 +258,8 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
                     _logger.LogWarning(ex, "BackfillJob #{JobId}: failed to import bulletin for session {Date}", jobId, sessionDate);
                 }
 
+                // Checkpoint the next date, so pause/resume does not count the last session twice.
+                job.CurrentDate = sessionDate.AddDays(1);
                 await context.SaveChangesAsync(CancellationToken.None);
 
                 // Politeness delay: min 2000 ms sequential delay between remote bulletin HTTP requests
