@@ -80,6 +80,7 @@ jobs:
         env:
           EF_PROVIDER: sqlserver
         run: |
+          dotnet restore BistQuant.slnx
           dotnet ef database update --project src/BistQuant.Infrastructure --startup-project src/BistQuant.API
           dotnet ef database update --project src/BistQuant.Infrastructure --startup-project src/BistQuant.API --no-build
       - name: Stop isolated SQL Server
