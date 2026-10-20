@@ -1,158 +1,56 @@
-# BIST Zero-Cost Daily Forward-Testing Runbook
+# EOD ileri test işletim kılavuzu
 
-## 1. Architecture & Zero-Cost Operational Model
+## İcra modelinin kesin tanımı
 
-This runbook defines the daily operational procedures, safety gates, backfill management, and incident response for **BistQuant Zero-Cost Daily Forward-Testing**.
+Kaynak günlük kapanıştan sonra yayımlanan resmî BIST bültenidir. Emir fiyatı **T+1 OPENING PRICE** alanıdır; T+1 kapanış veya ağırlıklı ortalama fiyatı değildir. Açılış fiyatı ancak T+1 bülteninde öğrenildiği için işlem açılış anında yapılmış gibi kaydedilmez.
 
-### 1.1 Zero Paid Market Data Guarantees
-* **Source of Truth**: Official Borsa İstanbul EOD Daily Equity Bulletins (`bulten_arsiv` / `gunluk_bulten`).
-* **Cost**: ₺0.00 / $0.00 (Publicly accessible official closing bulletins).
-* **Data Integrity**: Strict CSV v1.14 specification, `EQT` (Equity Market) classification filter, SHA-256 content fingerprinting, and atomic revision tracking (`Rev 0`, `Rev 1+`).
-* **Execution Paradigm**: Exact **T+1 EOD Paper Execution**. Sinyal tespiti günün EOD kapanış bülteni ile yapılır; emirler ertesi işlem gününün (T+1) resmi EOD ağırlıklı ortalama/kapanış fiyatından icra edilir. Zaman damgaları `Europe/Istanbul` (UTC+3) takvimine göre yönetilir.
+1. T bülteni indirilir ve doğrulanır.
+2. T kapanışına dayalı karar, miktar ve T+1 hedef seansı T+1 açılışından **önce** kaydedilir.
+3. Açılışta servis gelecekteki bülteni kullanarak fill üretmez.
+4. T+1 bülteni geldikten sonra önceden kaydedilmiş emir, resmî OPEN ile muhasebeleştirilir. Gerçek mutabakat anı `FilledAt`/`ExecutedAt`, hedef gün `ExecutedSessionDate` alanına yazılır.
+5. Açılıştan sonra oluşturulmuş emir iptal edilir. Askıya alınmış veya geçerli açılışı olmayan hedef gün emri expire olur; T+2'ye taşınmaz. Nakit/pozisyon yetersizliği iptal üretir.
 
----
+Bu model gerçek zamanlı veya gerçek para icrası değildir; gecikmeli kâğıt simülasyonudur. Gerçek zamanlı alım satım yapılabilirliği/kârlılık iddiası taşımaz.
 
-## 2. Daily Automated Timetable (UTC+3 / Istanbul)
+## Günlük akış (Europe/Istanbul)
 
-| Zaman (UTC+3) | Aşama | Bileşen / Servis | Açıklama |
-|---|---|---|---|
-| **18:10** | Seans Kapanışı | Borsa İstanbul | Normal seans ve kapanış seansı tamamlanır. |
-| **18:30 - 18:40** | Bülten Bekleme | `Worker.cs` | BIST EOD bülteni resmi sunucuda yayınlanana kadar periyodik kontrol yapılır. |
-| **18:40 - 18:45** | Veri İndirme & Ayrıştırma | `BistDailyBulletinMarketDataProvider` | CSV indirilir, SHA-256 doğrulanır, EQT hisseleri ayrıştırılır ve veritabanına kaydedilir. |
-| **18:45 - 18:47** | Evren & Gap Kontrolü | `IMarketDataGapDetector` | Evren kapsama oranı (≥ %95) ve hisse gap analizi doğrulanır. |
-| **18:47 - 18:50** | Sinyal Tarama | `MarketScannerService` + `SignalEngine` | Tüm evren (≥220 bar geçmişi olanlar) teknik stratejiler ile taranır. |
-| **18:50 - 18:52** | T+1 Emir & İşlem İcrası | `PaperTradingService` | Güvenlik kapılarından geçen sinyaller için T+1 alım/satım emirleri oluşturulur ve portföy güncellenir. |
-| **18:52 - 18:55** | Raporlama & Bildirim | `IForwardTestPerformanceService` | Günlük performans raporu üretilir, Telegram özet bülteni iletilir. |
+| Aşama | Normal gün | Yarım gün |
+|---|---|---|
+| Yapılandırılmış seans açılışı | 10:00 | 10:00 |
+| Yayım bekleme eşiği | 18:25 | 13:25 |
+| Worker kontrolü | 15 saniyelik scheduler; HTTP retry sağlayıcının NextAttemptAt değerine tabidir | Aynı |
+| Sinyal ve sonraki açılışa emir | Başarılı import/uzlaştırma sonrası | Aynı |
 
----
+Yayım eşiği gerçek yayın garantisi değildir. 429 `Retry-After`, yayımlanmama ve servis kesintisi farklı retry kararları üretir. Health endpoint'i, import/fetch attempt ve worker heartbeat kayıtları birlikte incelenir. 2026 dışı resmî tatiller deploy öncesinde güncellenmelidir.
 
-## 3. Safety Gates & Circuit Breakers (Koruma Kapıları)
+## Giriş ve çıkış koşulları
 
-Sistem, hatalı veya eksik veri durumunda **Fail-Closed** prensibiyle çalışır. Herhangi bir kapı ihlalinde trade üretimi durdurulur, ancak piyasa taraması ve teşhis logları açık kalır.
+Forward hesap kullanıcıya özeldir; manuel portföyden ayrıdır ve manuel emir kabul etmez. Giriş için aktif evrende en az %95 günlük bar kapsaması, hisse başına 220 günlük tarihçe, taze veri, BUY/STRONG_BUY sinyali, likidite (>100 bin adet, >10 milyon TL), corporate-action uyarısı bulunmaması gerekir. En fazla 10 açık/pending alış ve pozisyon başına en fazla %10 tahsis uygulanır.
 
-### 3.1 Universe Coverage Gate (Evren Kapsama Eşiği)
-* **Kural**: Günlük taranan aktif hisselerin kapsama oranı **≥ %95.0** olmalıdır.
-* **Tetiklenme**: Eğer kapsama < %95 ise (örneğin BIST veri sağlayıcısı yarım dosya yayınladıysa), `AutoTradeScanAsync` işlemi durdurur ve `DailyReport` hata kaydı oluşturur.
+%3 kayıp eşiği **başlangıç bakiyesine göredir**, günlük resetlenen zarar limiti değildir. Çıkışlar alış kapılarından önce değerlendirilir: kapanış stop altında veya target üstündeyse sonraki açılışa satış önceden kaydedilir. İntraday high/low sırası ileri testte tahmin edilmez. Komisyon alış maliyetine eklenir; satış P&L'sinde yeniden iki kez çıkarılmaz. Zararlı kapanmış işlem yoksa profit factor null/“—”; holding süresi gerçek eşleşmiş miktarların FIFO sürelerinden hesaplanır.
 
-### 3.2 History Gate (Geçmiş Veri Eşiği)
-* **Kural**: Bir hisse için teknik göstergelerin (özellikle EMA200 ve 200 günlük trend filtrelerinin) tam kararlı olabilmesi için en az **220 günlük resmi EOD barı** bulunmalıdır.
-* **Tetiklenme**: 220 barın altındaki hisselerin sinyalleri `Watch` / `Candidate` durumuna çekilir, doğrudan `Buy` veya `StrongBuy` işlemine dönüşmez.
+## İlk yükleme ve geçmiş veri
 
-### 3.3 Corporate Action Gate (Bedelli / Bedelsiz / Temettü)
-* **Kural**: Bülten başlığında veya bülten notlarında sermaye artırımı, temettü veya hisse bölünmesi tespit edilen semboller için fiyat serisi düzeltilinceye kadar işlem açılmaz.
-* **Tetiklenme**: Sembol `CorporateActionReview` statüsüne alınır ve alım emirleri engellenir.
+Önce [DEPLOYMENT](DEPLOYMENT.md) ile boş production DB ve admin oluşturun. Demo fiyat DB'sini ileri testte kullanmayın. Yönetici token'ıyla:
 
-### 3.4 Daily Maximum Drawdown Gate (Günlük Maksimum Zarar)
-* **Kural**: Bir işlem gününde portföyün toplam günlük çekilmesi (drawdown) **%3.0**'ı aşarsa o gün için yeni alım emri üretimi derhal durdurulur.
-
-### 3.5 Maximum Position & Allocation Limits
-* **Maksimum Pozisyon**: Portföyde aynı anda en fazla **10** açık hisse senedi pozisyonu tutulabilir.
-* **Sembol Başı Dağılım**: Tek bir hisseye portföyün en fazla **%10.0**'ı tahsis edilir.
-
-### 3.6 Liquidity Floor (Likidite Filtresi)
-* **Kural**: Günlük işlem hacmi < 100.000 adet veya işlem tutarı < 10.000.000 TL olan sığ hisselerde slippage riskini önlemek için işlem açılmaz.
-
----
-
-## 4. Historical Backfill Operations (Geçmiş Veri İndirme)
-
-Geçmiş verilerin Borsa İstanbul arşivinden güvenli ve sunucuyu yormadan çekilmesi için `IBistBulletinBackfillService` kullanılır.
-
-### 4.1 Web Arayüzü Üzerinden Başlatma
-* **URL**: `/admin/backfill`
-* **Adımlar**:
-  1. Başlangıç ve Bitiş tarihlerini seçin (örn: `2024-01-01` - `2026-09-08`).
-  2. "Geriye Dönük İndirme İşini Başlat" butonuna tıklayın.
-  3. İşlem arka planda 2000 ms (2 saniye) nezaket gecikmesiyle çalışır.
-  4. Durum tablosundan canlı ilerleme yüzdesi (`ProgressPercent`), indirilen seanslar ve atlanan günler izlenebilir.
-  5. İhtiyaç halinde **Duraklat (Pause)**, **Devam Et (Resume)** veya **İptal Et (Cancel)** butonları kullanılabilir.
-
-### 4.2 REST API ile Kontrol
 ```bash
-# Yeni backfill işi başlatma
-curl -X POST http://localhost:5000/api/admin/market-data/backfill \
-  -H "Content-Type: application/json" \
-  -d '{"startDate":"2025-01-01","endDate":"2026-09-08","overwriteExisting":false,"rateLimitDelayMs":2000}'
+curl -X POST http://localhost:5000/api/admin/market-data/import-session   -H "Authorization: Bearer $BIST_ADMIN_TOKEN" -H 'Content-Type: application/json'   -d '{"sessionDate":"2026-10-16","force":false}'
 
-# İşi duraklatma
-curl -X POST http://localhost:5000/api/admin/market-data/backfill/1/pause
-
-# İşi devam ettirme
-curl -X POST http://localhost:5000/api/admin/market-data/backfill/1/resume
-
-# Evren kapsama özetini sorgulama
-curl http://localhost:5000/api/admin/market-data/coverage
+curl -X POST http://localhost:5000/api/admin/market-data/backfill   -H "Authorization: Bearer $BIST_ADMIN_TOKEN" -H 'Content-Type: application/json'   -d '{"startDate":"2026-10-14","endDate":"2026-10-16","forceRevisionCheck":false}'
 ```
 
-### 4.3 Gap Tespiti ve Teşhisi
-`IMarketDataGapDetector` servisi takvim günlerini analiz ederek boşlukları şu kategorilere ayırır:
-* `NoTrade`: Resmi tatil veya yarım gün tatili (2026 tam tatil takvimi uygulanır).
-* `Suspended`: BIST tarafından tahtası kapatılan veya işleme ara verilen hisse.
-* `BulletinMissing`: Resmi arşivde ilgili günün bülteni bulunamadı.
-* `ImportFailed`: Bülten ayrıştırılırken format hatası oluştu.
+Alternatif `/admin/backfill` ekranıdır. İş ID'siyle GET `.../backfill/{id}`, POST `.../{id}/pause`, `resume`, `cancel` kullanılır. Pause/resume son kaydedilen sonraki tarihten devam eder. API restart sonrasında Running/Pending kalan iş için önce pause, sonra resume gerekir. Resume force-revision seçimini korumaz; zorunlu revision kontrolü için yeni job açın. Ağ istekleri sıralı ve aralarında en az 2 saniyedir.
 
----
+Coverage: GET `/api/admin/market-data/coverage`; hisse boşlukları: `/coverage/{symbol}/gaps`. Dört günlük doğrulama yüklemesi warm-up için yeterli değildir; en az 220 gerçek seans yükleyin ve kurumsal işlem uyarılarını inceleyin. Daha eski yıllar için takvim ve kaynak URL erişimini ayrıca doğrulayın.
 
-## 5. Forward-Testing Portfolio & Performance Audit
+## Restart ve olay müdahalesi
 
-İleri test performansını izlemek için `/forward-testing` sayfası kullanılır.
+- Worker API migration'ları bitince aynı DB ile başlatılır. Başarılı heartbeat varsa aynı seansı tekrar taramaz. Son yayımlanmış seansa yetişir; geçmişe yeni emir oluşturmaz.
+- Kesinti öncesinden kalan pending emirler kendi hedef gününün bülteniyle, tarih sırasıyla uzlaştırılır. Genel tarihçe boşlukları için backfill gerekir.
+- Revision yeni SHA ile işlenir. Eski snapshot/sinyaller geçersiz, bu sinyallere bağlı pending emirler iptal edilir. Önceden tamamlanmış işlemler yeniden yazılmaz; araştırma sonuçları yeniden çalıştırılmalıdır.
+- Corporate-action uyarısı otomatik fiyat düzeltmesi yapıldığı anlamına gelmez. KAP/kurumsal işlem kontrolü ve seri değerlendirmesi gerektirir.
+- Telegram göndermek için gerçek kullanıcı/config bilgileri gerekir. Denetimde dış mesaj gönderimi sınanmadı. `SimulationMode` mesaj teslimi kanıtı değildir.
 
-### 5.1 İzlenen Metrikler
-* **Portföy Varlığı (Equity)**: Nakit + açık pozisyonların piyasa değeri.
-* **Kazanma Oranı (Win Rate %)**: Kârlı kapanan işlemler / toplam kapanan işlemler.
-* **Kâr Faktörü (Profit Factor)**: Brüt kâr / brüt zarar.
-* **Beklenti (Expectancy)**: Matematiksel işlem başı beklenen ortalama getiri (TL).
-* **Maksimum Drawdown (% Max DD)**: Tepe değerden gerçekleşen en büyük sermaye kaybı.
-* **Skor Dilimleri**: 90-100, 85-89, 80-84, 75-79, 70-74 aralıklarındaki sinyallerin ayrı ayrı kârlılık dağılımı.
-* **Sinyal İzlenebilirliği**: Her `PaperTrade` kaydı, kendisini tetikleyen `SourceSignalId`'ye doğrudan bağlıdır ve denetlenebilir.
+## Doğrulama ve sınırlar
 
-### 5.2 Günlük Telegram Yönetici Özeti
-Her seans sonunda `Worker.cs` tarafından otomatik oluşturulan ve gönderilen mesaj formatı:
-```text
-📊 BIST Günlük Forward-Test Raporu
-📅 Seans Tarihi: 2026-09-08 (Rev 0)
-💼 Portföy Varlığı: ₺114,850.00
-💵 Nakit Bakiye: ₺52,400.00
-📈 Toplam Getiri: +14.85%
-🎯 Kazanma Oranı: %68.8 (22K / 10Z)
-🛡️ Maksimum Drawdown: -%2.15
-📊 Seans K/Z: +₺1,450.00
-
-🔍 Sinyal & Emir Özeti:
-• Taranan Hisse: 512
-• Üretilen Sinyal: 6 AL / 2 SAT
-• T+1 Emirler: 4 İcra Edildi / 0 İptal
-• Güvenlik Kapıları: TÜMÜ GEÇTİ (Coverage %99.2)
-```
-
----
-
-## 6. Incident Response & Troubleshooting
-
-### 6.1 Borsa İstanbul Bülteni Geç Yayınlandığında
-* **Belirti**: Saat 18:40'ta bülten indirme 404 döner.
-* **İşlem**: `Worker.cs` arka plan servisi 5 dakikalık aralıklarla 21:00'a kadar otomatik sorgulamaya devam eder.
-* **Manuel Müdahale**: Bülten yayınlandığında Swagger (`POST /api/market-data/eod-bulletin/daily`) veya `/forward-testing` arayüzündeki "Taramayı & Eşleştirmeyi Tetikle" butonuna basılabilir.
-
-### 6.2 HTTP 429 (Too Many Requests) Alındığında
-* **Belirti**: Arşiv indirmelerinde HTTP 429 yanıtı.
-* **İşlem**: Sağlayıcı `Retry-After` başlığına tam saygılıdır. `BistBulletinBackfillService` yanıt başlığındaki süre kadar (varsayılan 5 saniye) otomatik bekler ve tekrar dener. Politeness gecikmesini artırmak için `rateLimitDelayMs: 3000` parametresi ile iş başlatılabilir.
-
-### 6.3 Bülten Revizyonu (Düzeltme Bülteni) Yayınlandığında
-* **Belirti**: BIST aynı gün için düzeltilmiş bir bülten yayınladığında (Rev 1, Rev 2).
-* **İşlem**: `BistDailyBulletinMarketDataProvider` revizyon kontrolü yapar. Yeni revizyon tespit edildiğinde atomik bir veritabanı transaction'ı içerisinde eski bülten `Superseded` durumuna alınır, yeni bülten barları `Current` olarak yazılır.
-
-### 6.4 Veritabanı ve Migrations Doğrulama
-* SQLite (Local):
-  ```bash
-  dotnet ef database update --project src/BistQuant.Infrastructure --startup-project src/BistQuant.API
-  ```
-* SQL Server (Production):
-  Environment değişkeni `DatabaseProvider=SqlServer` ayarlandığında `SqlServerBistDbContext` devreye girer.
-
----
-
-## 7. Acil İletişim & Sistem Sorumluluğu
-* Sistem: `BistQuant Forward-Testing Subsystem`
-* Veri Kaynağı: `Borsa İstanbul EOD Bulletin Engine`
-* Sürüm: `v1.0-PROD-VERIFIED`
+20 Ekim son kontrolünde gerçek 14–16 ve 19 Ekim bültenleri 631 hisse / 2511 bar oluşturdu; duplicate anahtar bulunmadı. Worker heartbeat üretip yetersiz tarihçe nedeniyle işlem üretmedi. Tam yıllık ileri test performansı, piyasa icrası, SQL Server kesinti dayanıklılığı veya çoklu worker güvenliği bu sonuçtan çıkarılamaz. Güncel kanıtlar: [FINAL_SYSTEM_AUDIT](FINAL_SYSTEM_AUDIT.md).

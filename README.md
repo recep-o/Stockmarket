@@ -1,155 +1,68 @@
-# BIST Quant Scanner Platform
+# BIST Quant Scanner
 
-[![CI Pipeline](https://github.com/recep-ui/Stockmarket/actions/workflows/ci.yml/badge.svg)](https://github.com/recep-ui/Stockmarket/actions/workflows/ci.yml)
-[![.NET Version](https://img.shields.io/badge/.NET-10.0-purple.svg)](https://dotnet.microsoft.com/)
-[![Next.js](https://img.shields.io/badge/Next.js-16.3-black.svg)](https://nextjs.org/)
-[![React](https://img.shields.io/badge/React-19.0-blue.svg)](https://react.dev/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4-cyan.svg)](https://tailwindcss.com/)
-[![Tests](https://img.shields.io/badge/Tests-147%20Passed-brightgreen.svg)](https://github.com/recep-ui/Stockmarket)
+Borsa İstanbul resmî günlük bültenlerinden teknik analiz, tarama, backtest ve sanal işlem üreten .NET 10 / Next.js uygulaması. Gerçek borsa emri göndermez.
 
-> **Borsa İstanbul (BIST) Pay Piyasası için geliştirilmiş kurumsal düzeyde sıfır maliyetli (zero-cost) algoritmik tarama, kantitatif puanlama, sinyal üretimi, geriye dönük test (backtesting) ve T+1 ileriye dönük simülasyon (forward-testing paper trading) platformu.**
+**20 Ekim 2026 durumu: KISMEN ÇALIŞIR.** Yerel API, SQLite, resmî bülten import/backfill, tarayıcı akışları ve frontend Docker doğrulandı. Tam SQL Server Compose dağıtımı ortamın Microsoft registry CDN erişimi nedeniyle doğrulanamadı. Üretim onayı verilmemiştir. Kanıtlar ve kalan sınırlamalar: [son denetim](docs/FINAL_SYSTEM_AUDIT.md), [ilerleme kaydı](CODEX_PROGRESS.md).
 
----
+## Teknolojiler
 
-## 1. Temel Özellikler
+- .NET SDK 10.0.402; ASP.NET Core / EF Core 10, SQLite veya SQL Server 2022.
+- Next.js 16.3.8, React 19.2.8, TypeScript, Tailwind 4, lightweight-charts 5.
+- Redis isteğe bağlı önbellek; .NET BackgroundService worker; Nginx HTTP reverse proxy.
+- xUnit ve gerçek API ile Playwright testleri. Kilitli npm bağımlılıkları için `npm ci` kullanın.
 
-* **Resmi BIST Günlük Bülten Veri Sağlayıcısı (EOD):**
-  * Ücretli veri dağıtıcılarına (Matriks, Foreks vb.) veya yetkisiz kazımaya (scraping) gerek duymadan Borsa İstanbul'un resmi açık kaynak günlük bülten CSV dosyalarını (`BUL_<YYYYMMDD>.csv`) ayrıştırır ve veritabanına işler.
-  * **v1.14 Semicolon Ayrıştırıcı (`BistDailyBulletinParser`):** UTF-8 BOM desteği, InvariantCulture ondalık dönüşüm, katı hisse (`INSTRUMENT GROUP == EQT`) doğrulaması, `.E` temizleme ve OHLC tutarlılık kontrolleri.
-  * **SHA256 Yinelenemezlik (Idempotency):** Aynı dosya tekrar yüklendiğinde mükerrer bar eklenmez; revizyon bültenleri otomatik tespit edilir ve denetim günlüğü (`MarketDataImport`) tutulur.
-* **Resmi 2026 BIST Seans ve Tatil Takvimi (`BistMarketSessionCalendar`):**
-  * 10 resmi tatil iş günü ve 3 yarım gün seansı (19 Mart, 26 Mayıs, 28 Ekim - Saat 13:00 kapanış).
-  * Bülten yayım saati duyarlı zamanlayıcı (Tam günlerde 18:25, yarım günlerde 13:25).
-* **Lookahead Bias Korumalı T+1 Paper Trading:**
-  * Seans T kapanışında üretilen sinyaller aynı günün kapanışından işlem yapmaz.
-  * Emirler `OrderStatus.PendingNextSessionOpen` durumunda kuyruğa alınır ve ertesi seansın (T+1) resmi açılış fiyatından (`OPENING PRICE`) icra edilir.
-* **Kantitatif Puanlama ve Sinyal Motoru:**
-  * 0–100 arası Trend (40), Momentum (30), Hacim (15) ve Yapı (15) puanlama bileşenleri.
-  * Açıklanabilir sinyal gerekçeleri (`SignalReason`), ATR ve destek bazlı dinamik Stop-Loss / Take-Profit seviyeleri.
-* **Teknik Analiz Motoru:**
-  * EMA (20, 50, 100, 200), SMA (20, 50, 200), RSI (14), MACD (12/26/9), ATR (14), ADX (14), Stochastic (14/3/3), SuperTrend (10, 3.0), Bollinger Bantları (20, 2.0), Hacim Göstergeleri, Destek/Direnç ve Kırılım Tespiti.
-* **Gelişmiş Strateji ve Tarama Motoru:**
-  * Kullanıcıya özel (Private) stratejiler, sistem stratejileri, çoklu koşullu filtreleme.
-* **Modern ve Zengin Kullanıcı Arayüzü:**
-  * Next.js 16 (Turbopack), React 19, TypeScript ve Tailwind CSS ile koyu finansal terminal estetiği.
-  * TradingView Lightweight Charts, etkileşimli tarayıcı, canlı bülten durum rozetleri.
+## Yerel geliştirme
 
----
+.NET 10 SDK ve Node 22+ kurulu olmalıdır. Ayrı terminallerde:
 
-## 2. Mimari ve Teknoloji Yığını
-
-| Katman | Teknoloji | Açıklama |
-| :--- | :--- | :--- |
-| **Backend** | .NET 10 (C# 14), ASP.NET Core Web API | Clean Architecture, CQRS / Service Pattern |
-| **Veritabanı** | Microsoft SQL Server 2022 / SQLite | EF Core 10 (Code-First Migrations, Dual Database) |
-| **Önbellek & Kuyruk** | Redis 7 + MemoryCache | Dağıtık önbellekleme ve rate-limiting |
-| **Arka Plan Servis** | .NET BackgroundService | MarketScanScheduler (EOD Seans Duyarlı) |
-| **Frontend** | Next.js 16, React 19, TypeScript, Tailwind | Finansal terminal UI, Server Components |
-| **Konteyner** | Docker, Docker Compose, Nginx Reverse Proxy | Üretim paketleme ve kalıcı veri hacimleri (`bist_market_data`) |
-| **Güvenlik & CI** | JWT Authentication, Gitleaks, GitHub Actions | Rol bazlı erişim denetimi (RBAC), otomatik test boru hattı |
-
----
-
-## 3. Kurulum ve Çalıştırma
-
-### 3.1. Ön Koşullar
-* [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-* [Node.js 22+](https://nodejs.org/)
-* [Docker ve Docker Compose](https://www.docker.com/) (Opsiyonel / Üretim için)
-
-### 3.2. Yerel Geliştirme (Local Development)
-
-#### 1. Depoyu Klonlayın
 ```bash
-git clone https://github.com/recep-ui/Stockmarket.git
-cd Stockmarket
+dotnet restore BistQuant.slnx
+dotnet build BistQuant.slnx -c Release
+ASPNETCORE_ENVIRONMENT=Development ConnectionStrings__Redis='' dotnet run --project src/BistQuant.API -c Release --no-build --no-launch-profile --urls http://localhost:5000
 ```
 
-#### 2. Arka Uç (Backend) Servislerini Başlatın
-```bash
-# Bağımlılıkları geri yükleyin ve derleyin
-dotnet build BistQuant.slnx
-
-# SQLite veya SQL Server kullanarak API'yi başlatın
-dotnet run --project src/BistQuant.API
-```
-* API Swagger Arayüzü: `http://localhost:5000/swagger`
-* Sağlık Kontrolleri: `http://localhost:5000/health/ready`
-
-#### 3. Ön Yüz (Frontend) Arayüzünü Başlatın
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
-* Web Paneli: `http://localhost:3000`
 
----
+Frontend `http://localhost:3000`, API `http://localhost:5000`, Swagger `/swagger`. Development frontend `/api` isteklerini API'ye yönlendirir. Development API deterministik **demo fiyatları** ve yalnızca geliştirme için `demo@bistquant.com` / `Demo1234!` hesabını oluşturur. Bu DB'yi resmî ileri test için kullanmayın. Production modunda bu seed ve frontend otomatik demo girişi kapalıdır.
 
-### 3.3. Docker Compose ile Dağıtım (Production)
+Windows PowerShell kurulumu, boş production DB, yönetici oluşturma, Docker, değişkenler ve yedekleme: [DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-```bash
-# Ortam değişkenlerini hazırlayın
-cp .env.example .env
+## Veri ve işlem modeli
 
-# Tüm servisleri ayağa kaldırın (Backend, Worker, Frontend, MSSQL, Redis, Nginx)
-docker compose -f docker-compose.prod.yml up -d --build
-```
-Kalıcı bülten dosyaları `bist_market_data` volume'ü altında saklanır (`/app/data/marketdata`).
+- Doğrulanan adres: `https://www.borsaistanbul.com/data/thb/{YYYY}/{MM}/thb{YYYY}{MM}{DD}1.zip`.
+- ZIP/CSV içerik, tarih, hisse sınıfı ve OHLCV kontrollerinden geçer. Aynı SHA yeniden bar oluşturmaz; düzeltme yeni revision olarak kaydedilir. Eski gösterge/sinyaller geçersiz kılınır.
+- Kaynak **Daily EOD** sağlar. Arayüzdeki diğer timeframe türleri bu sağlayıcıyla veri üretmez.
+- T seansının bülteniyle oluşturulan ileri test emri T+1 açılışından önce kaydedilir. T+1 OPEN fiyatı ancak T+1 bülteni yayımlandıktan sonra öğrenilir ve gecikmeli muhasebeleştirilir. Açılış anında işlem yapıldığı iddia edilmez.
+- Stop/target ileri test çıkışları günlük kapanışta değerlendirilir ve sonraki seans açılışına önceden satış emri oluşturur. Backtest ise günlük OHLC içindeki stop/target temasını muhafazakâr stop önceliğiyle modeller; bu iki çıkış modeli aynı değildir.
+- Forward girişleri en az 220 günlük bar, taze veri, likidite ve evren kapsama koşulları ister. Dört günlük doğrulama verisiyle işlem beklenmez.
+- Kurumsal işlem fiyat düzeltmesi varsayılan kapalıdır. Uyarılı hisseler ileri test girişinde engellenir; araştırma sonuçları survivorship ve düzeltilmemiş seri riskleri taşır.
 
----
+## İlk veri ve kullanım
 
-## 4. Yönetici (Admin) Bülten API Uç Noktaları
+Production yönetici hesabıyla girişten sonra `/admin/backfill` ekranında kısa bir tarih aralığıyla başlayın. `POST /api/admin/market-data/import-session` için gövde `{"sessionDate":"2026-10-16","force":false}`. Admin Bearer token zorunludur.
 
-Yetkili yöneticiler (`Admin` rolü ve Bearer JWT token ile) piyasa verisi bültenlerini şu uç noktalarla yönetebilir:
+Tarama: `/scanner`; hisse grafiği: `/stocks/ASELS`; giriş kuralı oluşturma: `/strategies`; sahipli backtest: `/backtests`; manuel sanal işlemler: `/paper-trading`; ayrı ileri test portföyü: `/forward-testing`; takip listesi ve uygulama içi alarmlar: `/watchlists`, `/alerts`.
 
-* `GET /api/admin/market-data/status`: Sağlayıcı yetenekleri, aktif takvim ve son aktarım durumu.
-* `GET /api/admin/market-data/imports`: Geçmiş aktarım logları ve denetim kayıtları.
-* `POST /api/admin/market-data/import-session`: Belirli bir tarih için bülteni uzaktan indirip veritabanına işler:
-  ```json
-  { "date": "2026-09-08" }
-  ```
-* `POST /api/admin/market-data/upload`: Yerel `.csv` veya `.zip` bülten dosyasını güvenli yükleme (Zip-slip ve boyut korumalı).
-* `POST /api/admin/market-data/backfill`: Tarih aralığında hafta sonlarını ve tatilleri atlayarak toplu geçmiş veri yükleme:
-  ```json
-  {
-    "startDate": "2026-01-01",
-    "endDate": "2026-09-08",
-    "delayBetweenRequestsMs": 500
-  }
-  ```
+Worker API'nin uyguladığı migration'lardan sonra, **aynı DB bağlantısıyla** başlatılır. Ayrıntılı günlük işlem akışı: [FORWARD_TEST_RUNBOOK.md](docs/FORWARD_TEST_RUNBOOK.md).
 
----
-
-## 5. Test ve Kalite Güvencesi
-
-Proje bünyesinde 147 adet deterministik CI-uyumlu otomatik test ve 1 adet resmi duman testi (`OfficialSmokeTest`) bulunmaktadır:
+## Kontroller
 
 ```bash
-# Deterministik CI test paketini çalıştırın
+dotnet build BistQuant.slnx -c Release
 dotnet test BistQuant.slnx -c Release --filter "Category!=OfficialSmokeTest"
-
-# İsteğe bağlı resmi bülten duman testini çalıştırın (resmi ZIP gerektirir)
-dotnet test BistQuant.slnx -c Release --filter "Category=OfficialSmokeTest"
-```
-
-```text
-Passed!  - Failed: 0, Passed:  3, Skipped: 0, Total:  3 - BistQuant.Domain.Tests.dll
-Passed!  - Failed: 0, Passed: 82, Skipped: 0, Total: 82 - BistQuant.Application.Tests.dll
-Passed!  - Failed: 0, Passed: 62, Skipped: 0, Total: 62 - BistQuant.IntegrationTests.dll
-Toplam Deterministik CI: 147/147 Test Başarılı (%100 Pass)
-Resmi Duman Testi: PASS (Örnek bülten mevcut olduğunda) / SKIPPED (Mevcut olmadığında)
-```
-
-Frontend arayüz lint ve build kontrolleri:
-```bash
 cd frontend
+npm ci
 npm run lint
+npm run typecheck
 npm run build
 ```
-13 dinamik ve statik rotanın tümü Next.js Turbopack ile sıfır hata ile derlenir.
 
----
+E2E için Development API'yi 5000 portunda çalıştırın; frontend'i `NEXT_PUBLIC_API_URL=http://localhost:5000/api npm run build` ile derleyip `npm start` ile başlatın. `npx playwright install chromium` ardından `npm run test:e2e`. Cloud sistem Chromium'u için `CHROMIUM_PATH=/usr/bin/chromium` kullanılabilir. CI bu senaryoları ayrı demo DB ile çalıştırır; güncel branch CI sonucu henüz alınmamışsa yerel sonuçlardan çıkarım yapmayın.
 
-## 6. Lisans ve Katkı
-Bu proje MIT lisansı altında dağıtılmaktadır. Borsa İstanbul açık bülten verileri Borsa İstanbul A.Ş. veri dağıtım kurallarına tabidir.
+Resmî örnek testi için indirilmiş **2026-09-07** ZIP dosyasını `BIST_OFFICIAL_BULLETIN_SAMPLE_PATH` ile verin. Veri olmadan bu test atlanır; deterministik testler ağdan bülten indirmez.
+
+[Mimari](architecture.md) · [Dağıtım](docs/DEPLOYMENT.md) · [Denetim](docs/FINAL_SYSTEM_AUDIT.md)

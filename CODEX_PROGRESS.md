@@ -1,57 +1,67 @@
 # Codex çalışma kaydı
 
-Son güncelleme: 19 Ekim 2026. Bu dosya mevcut kaynak ve güncel test kanıtlarını esas alır; eski README/test rozetleri doğrulama kanıtı değildir.
+Son güncelleme: **20 Ekim 2026 UTC**. Genel durum **KISMEN ÇALIŞIR**, üretim onayı yok. Ayrıntılı bulgu/test/sınırlar: [FINAL_SYSTEM_AUDIT](docs/FINAL_SYSTEM_AUDIT.md).
 
-## Amaç ve bağlam
+## Amaç ve geri kazanılan bağlam
 
-BIST resmî günlük bültenlerini işleyen .NET 10 API/worker, Next.js 16 arayüzü, EF Core SQLite/SQL Server, Redis ve Nginx tabanlı analiz ve sanal işlem platformunu denetlemek, düzeltmek, çalıştırmak ve sınırlarını belgelemek. Gerçek borsa emri veya gerçek para işlemi eklenmeyecek.
+BIST resmî Daily bültenlerinden analiz, tarama, backtest ve sanal işlem üreten .NET 10 API/worker + Next.js 16 uygulamasını denetlemek, onarmak ve doğrulamak. EF Core SQLite/SQL Server, isteğe bağlı Redis ve Nginx mevcut mimaridir. Gerçek para/emir kapsam dışıdır.
 
-Başlangıç: `dcdc397f8ec3569ef564eff370a8075229fa0af1` (`main`). Çalışma branch'i: `fix/full-system-audit-production-readiness`. Mevcut checkout korunacak; reset/clean/worktree kullanılmayacak.
+Başlangıç main: `dcdc397f8ec3569ef564eff370a8075229fa0af1`. Branch: `fix/full-system-audit-production-readiness`. Kullanım limiti kesintilerinden sonra aynı checkout, commit ve değişiklikler korundu. Reset/clean yapılmadı. Erişilemeyen konuşma geçmişi varsayılmadı; dosyalar/Git/loglar ve yüklenen görevle bağlam kuruldu.
 
-## Tamamlananlar
+## Tamamlanan işler
 
-- `0f9a5d2`: portföy ve backtest sahiplik kontrolü, miktar/idempotency doğrulaması, nakit/emir optimistic concurrency, ADX hizalama ve düz seri RSI düzeltmesi, backtest açılış tahsisinde gelecek kapanış kullanımı düzeltmesi, warm-up ve son bar muhasebesi.
-- T+1 emirleri açılıştan önce kaydedilir; resmî OPEN fiyatı ancak hedef gün bülteni yayımlandığında muhasebeleştirilir. `FilledAt` gerçek mutabakat zamanı, `ExecutedSessionDate` hedef seanstır. Stop/target kapanış koşulları sonraki açılışa satış kuyruğu oluşturur.
-- Worker son yayımlanmış seansa yetişebilir; kesinti öncesinden kalan emirleri tarih sırasıyla uzlaştırır; geçmişe yeni emir yazmaz.
-- İlk yönetici için açık `--bootstrap-admin` komutu; production JWT doğrulaması; NuGet Pkcs güncellemesi.
-- Henüz commit edilmemiş ek düzeltmeler: boş production DB'de BIST market oluşturma; başarısız aynı SHA importunu yeniden deneme; rollback sonrası tracked değişiklik temizliği; kayıt/profil/auth DTO sözleşmeleri; bildirim okundu kaydı; development origin ve API proxy; strateji formuna gerçek giriş kuralı; üretimde demo/mock kapalı.
-- Resmî 2026-10-16 ZIP indirildi: SHA256 `6b54bdfd7a60bac38e8151ca2ec4eb6e321de36809123a5cf0d719d310d39f24`. Boş production SQLite: 631 kabul edilen hisse, 628 bar; tekrar import aynı kayıt. 2026-09-07 resmî örnek testi ASELS/THYAO referans OHLCV değerlerini doğruladı.
+- `0f9a5d2`: kullanıcı/portföy/backtest izolasyonu, emir doğrulama/idempotency/concurrency, nedensel EOD zamanı, komisyon/holding muhasebesi, backtest açılış tahsisi/warm-up/son bar, ADX/RSI, JWT/bootstrap, worker catch-up ve iki sağlayıcı migration'ı.
+- `0461469`: boş production DB ilk import, başarısız aynı SHA retry/rollback onarımı, gerçek chart indicator API.
+- `0337f08`: frontend auth sözleşmeleri, chart cleanup, gerçek strateji formu, yüzde/TL ayrımı, auth expiry ve E2E.
+- `1fc26ec`: revizyon/geçmiş import sonrası eski snapshot/sinyal/pending emir geçersizleştirme; son bar analiz kontrolü; backfill sayaç/checkpoint; desteklenmeyen manuel stop emri reddi.
+- `0767e6d`: Docker artifact ownership/startup, Nginx health, CA secret, CI typecheck/audit/tarayıcı job'u.
+- README, architecture, DEPLOYMENT, FORWARD_TEST_RUNBOOK gerçek davranışa göre yenilendi; FINAL_SYSTEM_AUDIT oluşturuldu.
+- Cloud onboarding install/start taslağı güncellendi. Mevcut BIST domain'i korunarak `centralus.data.mcr.microsoft.com` ve `api.github.com` gereksinimleri eklendi. Taslak saved; publish yapılmadı.
 
-## Devam eden iş / son kesinti
+## Son yarım iş ve bu oturumda tamamlananlar
 
-Kullanım limiti, `BacktestCausalityTests.cs` eklendikten sonra .NET test onay incelemesini durdurdu; bu test o noktada çalıştırılmamıştı. Yeniden başlatılan oturumda dosyalar ve önceki commit yerinde bulundu. Test yeniden başlatıldı. Backtest DTO artık zararlı işlem yoksa profit factor için null verir; veritabanındaki alan değişmedi.
+Frontend Docker açılış kontrolü tamamlandı: HTTP 200. Nginx test bağlantısı düzeltildi; frontend 200 ve production API readiness Healthy.
 
-## Son doğrulanmış sonuçlar
+Worker gerçek 19 Ekim bültenini işledi. Restart sonrası başarılı seans tekrarlanmadı (2 heartbeat sabit). 14–16 Ekim backfill tekrarında 3 skipped, 0 inserted, 0 failed; checkpoint 17 Ekim. Önceki karışmış Playwright logu nihai kanıt sayılmadı; production frontend konteyneri ve ayrı demo API üzerinden temiz koşu alındı.
 
-- Release build: 0 hata, 0 uyarı (son backtest ekinden önce).
-- Domain: 3; Application: 99; Integration: 73 deterministik test geçti (ayrı son koşular). Yeni causality testi henüz bu sayılara dahil değil.
-- Resmî fixture koşusu: 1 geçti. SQLite ve SQL Server `has-pending-model-changes`: fark yok.
-- Frontend lint: 0 hata / 79 uyarı; tsc ve production build başarılı (son nullable backtest değişikliğinden önce).
-- Playwright production: 2 geçti, 1 başarısız; sayfalar arası gezinmede locator zaman aşımı araştırılacak. Önceki koşuda kayıt DTO hatası ve 429 görüldü; kayıt düzeltildi, limiter authenticated kullanıcıya göre ayrıldı. Yanlış testi geçirerek sorun gizlenmeyecek.
-- Gerçek worker: 2026-10-16 için başarılı heartbeat, 0 taranabilir hisse (tek günlük gerçek tarihçe, warm-up yetersiz). Redis konteyneri başladı.
-- NuGet vulnerability taraması temiz; npm runtime taraması temiz. npm geliştirme zincirinde braces kaynaklı 5 high bulgu, önerilen güncelleme yok.
-- SQL Server image ve .NET Docker build: Microsoft registry CDN `centralus.data.mcr.microsoft.com` erişimi Forbidden; tam Docker/SQL runtime henüz doğrulanmadı. GitHub API `gh api user`: Forbidden; push/PR henüz yapılmadı.
+## Son doğrulanan sonuçlar
 
-## Sıradaki işler
+- 19 Ekim son kaynak Release build: 0 hata / 0 uyarı.
+- .NET deterministik: **177 geçti (3 Domain + 100 Application + 74 Integration), 0 başarısız/atlandı**.
+- Ayrı resmî 2026-09-07 fixture: **1 geçti**, 0 başarısız/atlandı.
+- İki EF sağlayıcısı model check: fark yok. SQL Server migration apply değildir.
+- npm ci, typecheck, production build başarılı. Lint 0 hata / 79 uyarı.
+- 20 Ekim konteyner üzerinden E2E: **4 geçti**, 0 başarısız/atlandı, 10.7 saniye.
+- NuGet ve npm runtime audit sıfır; npm geliştirme araç zincirinde 5 high kalıyor.
+- İki Compose config PASS. Frontend Docker build/runtime, ayrı Nginx gateway ve Redis PONG PASS.
+- Gerçek production SQLite: 631 symbol, 2511 bar, 4 import, duplicate bar anahtarı 0, bootstrap admin 1. Seanslar 14, 15, 16, 19 Ekim; demo DB ayrı.
+- Gerçek worker 0 sembol değerlendirdi: dört seans warm-up için yetersiz. Gerçek uzun dönem sinyal/fill/getiri doğrulanmış değildir.
 
-1. Son backtest regresyonunu ve E2E hatasını çöz; servislerin hâlâ çalıştığını varsayma.
-2. Gerçek import DB sayıları, worker restart, Redis, backfill ve API yanıtlarını doğrula. SQL Server/Docker engelini net kaydet.
-3. CI typecheck/E2E kontrolleri; README, architecture, DEPLOYMENT ve FORWARD_TEST_RUNBOOK düzeltmeleri; `docs/FINAL_SYSTEM_AUDIT.md` oluştur.
-4. Mantıksal commit'ler; yetki varsa branch push ve PR. Yapılamayanları açıkça bildir.
-5. Onboarding kurulum/start taslağındaki eski test sayıları ve artık geçersiz yönergeleri güncelle; taslağın publish edilmediğini belirt.
+## Teknik kararlar ve bilinen sorunlar
 
-## Teknik kararlar / bilinen sınırlar
+Daily EOD kaynağında T+1 emir açılıştan önce kaydedilir; hedef bülten yayımlandığında OPEN ile gecikmeli muhasebe yapılır. FilledAt gerçek zamandır. Forward stop/target kapanış kararı → sonraki açılış; backtest OHLC modeli farklıdır. %3 kayıp sınırı günlük reset değil başlangıç bakiyesidir.
 
-- EOD kaynağı intraday işlem kanıtı değildir. Paper forward modelinde önceden taahhüt + gecikmeli açılış mutabakatı kullanılır; gerçek zamanlı fill iddiası yoktur.
-- Demo SQLite ve resmî veri SQLite ayrı tutulur. Production başlangıcında rastgele fiyat seed edilmez.
-- Takvim 2026 için gömülüdür; sonraki yıllar yapılandırma gerektirir. Corporate action serileri otomatik düzeltilmez; continuity uyarıları forward girişlerini durdurur. Backtest survivor bias tamamen giderilmiş değildir.
-- Arayüzün her form/filtre/hata dalı ve SQL Server kesinti senaryoları henüz bütünüyle sınanmadı. Eski belgelerde gerçek olmayan özellik ve production-verified iddiaları var; değiştirilecek.
-- Kaynak mimarisi korunur; `frontend/AGENTS.md` gereği Next.js değişikliklerinde kurulu `node_modules/next/dist/docs` okunur.
+Production demo seed yok; gerçek/demo DB karıştırılmaz. Corporate action adjustment kapalı; survivor bias tamamen giderilmedi. En az 220 seans gerçek tarihçe gerekli.
 
-## Devam komutları ve dosyalar
+Çoklu worker lease/yük/kesinti testleri eksik. Backfill crash sonrası manuel pause/resume; forceRevisionCheck resume'a kalıcı taşınmıyor. Varsayılan portfolio ilk oluşturma yarışı için unique constraint yok. JWT localStorage; disable mevcut token'ı anında revoke etmez. TLS, sınırlı SQL login ve backup/restore tatbikatı üretim öncesi gerekli.
 
-Cloud SDK: `source /workspace/.setup/activate.sh`. .NET işlemlerinde sandbox NuGet mutex kısıtı varsa desteklenen `require_escalated` kullanılır; onay hatası bypass edilmez. npm cache: `/workspace/.setup/npm`; Chromium: `/usr/bin/chromium`.
+SQL Server ve .NET Docker image Microsoft CDN Forbidden nedeniyle BLOCKED. Windows, gerçek Telegram, tüm UI dalları ve uzaktaki CI NOT TESTED. Kesin açık iş listesi denetim raporunda.
 
-Kanıtlar ve yerel state: `/workspace/.audit` (loglar, TRX, ZIP, ayrı DB'ler). Bu klasör ortam değişince kaybolabilir. Secret içeren yerel dosyaları okuma çıktısına veya Git'e ekleme.
+## Dosyalar ve teslim
 
-Son düzenlenen alanlar: `BacktestEngine.cs`, `BacktestDtos.cs`, `BacktestCausalityTests.cs`, bülten sağlayıcı ve integration testleri, `Program.cs`, `AdminBootstrap.cs`, frontend auth/strateji/metric sayfaları, `api.ts`, `types/index.ts`, Playwright test/config, Dockerfile/Compose/Nginx. Kesin liste için `git status --short` ve `git diff` kullan.
+Application servis/DTO/indicator'ları, API controller/auth/bootstrap, Infrastructure import/backfill/EF/migration, Worker/scheduler, frontend auth/chart/form/metric ve testler değişti. Son düzenlenenler: Dockerfile/Compose/Nginx/CI, README, architecture, docs runbook/audit ve bu kayıt. Kesin liste: `git diff --stat dcdc397..HEAD`.
+
+Önceki push `0461469` seviyesinde doğrulanmıştı. Son commit'lerin push/PR girişimi bu kaydın hazırlanması sırasında devam ediyordu; aşağıdaki teslim güncellemesini esas alın.
+
+## Bir sonraki oturum için devam
+
+1. Git status, son commit'ler ve bu dosyayı okuyun; tamamlanan onarımları tekrarlamayın. Process'ler yaşıyor varsaymayın.
+2. Taslak ayarları kaydedilip publish edildiyse MCR CDN/GitHub API erişimini yeniden kontrol edin. SQL Server migration, backend image ve tam Compose staging testleri önceliklidir.
+3. Gerçek 220+ seans, corporate-action/takvim kontrolleri sonrası birkaç seans forward gözlemleyin. Kısa veriyle kârlılık iddiası üretmeyin.
+4. Üretim hedefi için rapordaki HA/TLS/backup/auth sınırlarını ele alın.
+
+SDK: `source /workspace/.setup/activate.sh`. .NET NuGet mutex kısıtında desteklenen `require_escalated`; auto-review reddi bypass edilmez. npm cache `/workspace/.setup/npm`, Chromium `/usr/bin/chromium`.
+
+Kanıt/state `/workspace/.audit` içindedir; başka ortamda bulunmayabilir. `runtime-env.json` credential içerir: **çıktıya/Git'e eklemeyin**. `official.db`/`official-marketdata` gerçek; `demo.db` sentetik. API5000 demo / API5001 production; frontend konteyner3002; gateway8088 production / 8089 demo. Bunlar kalıcı yayın değildir.
+
+Next dev/build süreçlerini aynı `.next` üzerinde paralel çalıştırmayın. Frontend değişikliklerinde `frontend/AGENTS.md` gereği kurulu Next belgelerini okuyun.
