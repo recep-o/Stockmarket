@@ -65,3 +65,15 @@ SDK: `source /workspace/.setup/activate.sh`. .NET NuGet mutex kısıtında deste
 Kanıt/state `/workspace/.audit` içindedir; başka ortamda bulunmayabilir. `runtime-env.json` credential içerir: **çıktıya/Git'e eklemeyin**. `official.db`/`official-marketdata` gerçek; `demo.db` sentetik. API5000 demo / API5001 production; frontend konteyner3002; gateway8088 production / 8089 demo. Bunlar kalıcı yayın değildir.
 
 Next dev/build süreçlerini aynı `.next` üzerinde paralel çalıştırmayın. Frontend değişikliklerinde `frontend/AGENTS.md` gereği kurulu Next belgelerini okuyun.
+
+## 20 Ekim devam güncellemesi — Docker/SQL doğrulaması sürüyor
+
+PR açıldı: https://github.com/recep-ui/Stockmarket/pull/1. `c3a7055` dokümantasyon, `cd72dcd` checksum doğrulamalı Gitleaks CLI commit'leri gönderildi. `cd72dcd` CI koşusunda backend, frontend, browser, EF ve security işlerinin tamamı geçti. Eski GitHub erişim engeli artık geçerli değil.
+
+Microsoft imaj indirmesi de başarılı oldu; eski MCR engeli artık geçerli değil. Gerçek Docker/VFS ortamında disk/katman sorunları görüldü; yalnızca kullanılmayan build cache temizlendi. API/worker Dockerfile restore+publish tek katmana alındı ve iki imaj da build edildi.
+
+SQL Server sağlıklı başladı ancak API migration'ı error 1785 (PaperTrades → PaperOrders SET NULL multiple cascade paths) verdi. SQL Server'a özel NO ACTION eşleme, eski uygulanamayan migration adımı düzeltmesi ve mevcut DB'leri normalize eden yeni migration eklendi. SQLite eşlemesi korunuyor. Host EF ile gerçek SQL migration zinciri tamamlandı; Release build 0/0 ve 177 deterministik test tekrar geçti. CI'a gerçek SQL Server migration smoke işi ekleniyor.
+
+**Devam eden iş:** son SQL düzeltmesiyle API/worker imajlarını yeniden build et; mevcut `bistquant-audit` Compose test stack'ini yeniden aç; bootstrap/admin import/paper/restart denemelerini yap. Ardından rapordaki eski BLOCKED/NOT TESTED durumlarını, onboarding taslağını ve PR açıklamasını son kanıta göre düzelt. Şu an raporun eski MCR/CI kısımları bu güncelleme ile geçersizdir.
+
+Yerel Compose: `docker-compose.prod.yml` + `/workspace/.audit/compose.override.json`, proje `bistquant-audit`, gizli env `/workspace/.audit/compose.env`, dış gateway yalnızca 127.0.0.1:8090. Veritabanı ve bülten volume'lerini silme. API migration sonrası yeni imajı beklediğinden durduruldu. SQL test IP'si 172.18.0.3; değişirse inspect ile doğrula. Docker socket çağrılarında inherited DOCKER_HOST/context/TLS seçicileri temizleniyor, credential config/proxy korunuyor. Build için BUILDX_CONFIG=/workspace/.setup/buildx ve proxy_ca secret kullanılıyor. 32 GB VFS disk sınırlı; build'leri sırala, gereksiz cache'i temizle.

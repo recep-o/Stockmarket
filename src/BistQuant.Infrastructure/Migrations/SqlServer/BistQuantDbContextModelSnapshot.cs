@@ -1926,7 +1926,7 @@ namespace BistQuant.Infrastructure.Migrations.SqlServer
                     b.HasOne("BistQuant.Domain.Entities.PaperOrder", "PaperOrder")
                         .WithMany()
                         .HasForeignKey("PaperOrderId")
-                        .OnDelete(DeleteBehavior.SetNull);
+                        .OnDelete(DeleteBehavior.NoAction);
 
                     b.HasOne("BistQuant.Domain.Entities.PaperPortfolio", "Portfolio")
                         .WithMany("Trades")

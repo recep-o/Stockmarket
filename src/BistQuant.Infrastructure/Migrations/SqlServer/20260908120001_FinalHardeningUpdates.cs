@@ -43,7 +43,9 @@ namespace BistQuant.Infrastructure.Migrations.SqlServer
                 column: "PaperOrderId",
                 principalTable: "PaperOrders",
                 principalColumn: "Id",
-                onDelete: ReferentialAction.SetNull);
+                // SET NULL creates a second cascade path from PaperPortfolios.
+                // Repair this historical step so a fresh SQL Server can reach later migrations.
+                onDelete: ReferentialAction.NoAction);
         }
 
         /// <inheritdoc />

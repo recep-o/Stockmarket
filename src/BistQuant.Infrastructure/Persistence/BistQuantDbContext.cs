@@ -49,5 +49,14 @@ public class BistQuantDbContext : DbContext, IApplicationDbContext
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(BistQuantDbContext).Assembly);
+        if (Database.IsSqlServer())
+        {
+            // Portfolio deletion already reaches orders and trades. A database SET NULL
+            // from orders to trades introduces a second cascade path on SQL Server.
+            modelBuilder.Entity<PaperTrade>()
+                .HasOne(t => t.PaperOrder).WithMany()
+                .HasForeignKey(t => t.PaperOrderId)
+                .OnDelete(DeleteBehavior.NoAction);
+        }
     }
 }

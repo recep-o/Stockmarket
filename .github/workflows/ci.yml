@@ -55,6 +55,37 @@ jobs:
       - name: Verify Pending Model Changes (SQL Server)
         run: EF_PROVIDER=sqlserver dotnet ef migrations has-pending-model-changes --project src/BistQuant.Infrastructure --startup-project src/BistQuant.API
 
+  sqlserver-migrations:
+    name: SQL Server Migration Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Start isolated SQL Server
+        run: |
+          export MSSQL_SA_PASSWORD="Audit1!$(openssl rand -hex 24)"
+          echo "::add-mask::$MSSQL_SA_PASSWORD"
+          echo "ConnectionStrings__DefaultConnection=Server=127.0.0.1,1433;Database=BistQuantMigrationSmoke;User Id=sa;Password=$MSSQL_SA_PASSWORD;TrustServerCertificate=True;" >> "$GITHUB_ENV"
+          docker run -d --name sql-migration -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -e MSSQL_MEMORY_LIMIT_MB=2048 -p 127.0.0.1:1433:1433 mcr.microsoft.com/mssql/server:2022-latest
+          for attempt in $(seq 1 60); do
+            if docker exec sql-migration bash -c '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -Q "SELECT 1"' > /dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          docker logs sql-migration
+          exit 1
+      - run: dotnet tool install --global dotnet-ef --version 10.0.11
+      - name: Apply complete migration chain and repeat
+        env:
+          EF_PROVIDER: sqlserver
+        run: |
+          dotnet ef database update --project src/BistQuant.Infrastructure --startup-project src/BistQuant.API
+          dotnet ef database update --project src/BistQuant.Infrastructure --startup-project src/BistQuant.API --no-build
+      - name: Stop isolated SQL Server
+        if: always()
+        run: docker rm -f sql-migration
+
   frontend:
     name: Frontend Lint & Build (Next.js 16)
     runs-on: ubuntu-latest
