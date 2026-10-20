@@ -1,6 +1,6 @@
 # Kurulum, dağıtım ve bakım
 
-20 Ekim 2026 denetimi: yerel SQLite API ve worker, gerçek BIST importu, frontend üretim derlemesi ve tarayıcı akışları çalıştırıldı. SQL Server konteyneri / tam Compose çalışması Microsoft registry CDN erişimi nedeniyle engelli kaldı. Aşağıdaki SQL Server/Windows adımları yapılandırma tarifidir; bu ortamda Windows üzerinde çalıştırılmış sayılmaz. Üretim kararı için [denetim raporunu](FINAL_SYSTEM_AUDIT.md) okuyun.
+20 Ekim 2026 denetimi: yerel SQLite API ve worker, gerçek BIST importu, frontend üretim derlemesi ve tarayıcı akışları çalıştırıldı. Son devam oturumunda Microsoft imaj erişimi çalıştı; SQL Server migration, tam Compose, gerçek import, paper emir ve yeniden başlatma doğrulandı. Windows adımları yapılandırma tarifidir; Windows üzerinde çalıştırılmış sayılmaz. Üretim kararı için [denetim raporunu](FINAL_SYSTEM_AUDIT.md) okuyun.
 
 ## Gereksinimler ve yerel Windows kurulumu
 
@@ -97,7 +97,7 @@ BUILDX_CONFIG=/workspace/.setup/buildx docker build \
   -f frontend/Dockerfile -t bistquant-frontend frontend
 ```
 
-Proxy isteyen API/worker runtime için de doğrulanmış CA trust/env gerekir. TLS doğrulamasını kapatmayın. Bu denetimde MCR CDN Forbidden hatası nedeniyle backend imajları oluşturulamadı; yalnızca frontend build/runtime ve ayrı Nginx/Redis kontrolü tam olarak uygulanabildi.
+Proxy isteyen API/worker runtime için de doğrulanmış CA trust/env gerekir. TLS doğrulamasını kapatmayın. İlk MCR erişim engeli sonraki oturumda kalktı. API, worker ve frontend imajları build edilip tam SQL Server Compose çalıştırıldı. Cloud runtime için host CA bundle read-only mount edildi ve API/worker üzerinde SSL_CERT_FILE bu dosyaya yöneltildi. Worker, Infrastructure bağımlılığı nedeniyle Microsoft.AspNetCore.App gerektirir; tabanı aspnet:10.0 olmalıdır. VFS depolamalı 32 GB ortamda build cache diski doldurabildiği için imajlar sırayla build edildi; kullanılmayan build cache temizlendi. Volume veya DB silinmedi.
 
 ## İlk veri ve worker
 
@@ -121,3 +121,5 @@ dotnet run --project src/BistQuant.Worker -c Release --no-launch-profile
 - SQLite için tutarlı backup API/SQLite backup komutunu kullanın veya API/worker'ı durdurup DB+WAL state'ini güvenli kopyalayın. SQL Server için `BACKUP DATABASE` ve test edilmiş restore prosedürü gerekir.
 - Güncelleme öncesi DB ve bülten volume yedeği, release image/commit kaydı alın. Migration sonrası rollback her zaman otomatik değildir; yeni kolon ekleyen migration'lar bile önce staging'de uygulanmalıdır.
 - .NET günlükleri döndürülür; Docker log büyümesini deployment log-driver limitleriyle yönetin. Çoklu worker, yük ve SQL bağlantı kesinti testleri bu raporda tamamlanmış değildir.
+
+SQL Server error 1785 onarımı: PaperTrades → PaperOrders ilişkisi SQL Server üzerinde NO ACTION kullanır. İlk kurulumun ilerleyebilmesi için eski uygulanamayan FinalHardeningUpdates adımı düzeltildi; RestrictPaperOrderTradeDeletion migration'ı mevcut DB'leri aynı kurala getirir. SQLite SET NULL davranışı korunur. İlişkili trade varken SQL Server'da order silme işlemi açıkça yönetilmelidir.

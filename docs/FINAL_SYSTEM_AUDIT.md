@@ -38,16 +38,19 @@ Dosyalar repo köküne göredir. PASS burada belirtilen kontrolün sonucudur; he
 | Chart history DTO/API, `frontend/src/components/charts/StockChart.tsx` | Yüksek: sahte RSI/MACD; chart double-remove ile sayfa çökmesi | Gerçek indikatör serileri ve warm-up null; cleanup ref sıfırlama | Chart API testi ve EMA toggle/gezinme E2E PASS |
 | Frontend auth, Navbar, API/types, strateji formu | Yüksek: register/profile sözleşmesi yanlış; boş strateji rules; 401 toparlanmıyor | displayName/flat auth DTO, gerçek giriş kuralı, expired auth temizliği; bildirim okundu kaydı | 4 E2E senaryosu PASS |
 | `frontend/src/app/backtests/page.tsx` | Yüksek: yüzdeyi TL gibi gösterme | Run sermayesi × yüzde / 100 ve ayrı yüzde gösterimi | Form üzerinden backtest metric E2E PASS |
-| Dockerfile'lar, Compose, Nginx, CI | Orta: nonroot dosya okuma hatası; worker startup sırası; eksik CI tarayıcı kontrolü | Artifact ownership, API health bağımlılığı, CA secret desteği, ignore, typecheck/E2E | Frontend Docker ve ayrı gateway PASS; backend Docker BLOCKED |
+| Dockerfile'lar, Compose, Nginx, CI | Orta: nonroot dosya okuma hatası; worker startup sırası; eksik CI tarayıcı kontrolü | Artifact ownership, API health bağımlılığı, CA secret desteği, ignore, typecheck/E2E | API/worker/frontend build, SQL Server tam Compose ve restart PASS |
+| SQL Server migration/model | Kritik: PaperTrades → PaperOrders SET NULL, portfolio cascade yolu ile error 1785 | SQL Server NO ACTION; eski uygulanamayan adım + mevcut DB normalizasyon migration'ı; SQLite korundu | Gerçek SQL apply/repeat ve CI smoke PASS |
+| `src/BistQuant.Worker/Dockerfile` | Yüksek: temel runtime imajında Microsoft.AspNetCore.App yok; worker başlayamıyor | aspnet:10.0 runtime tabanı | Worker SQL Server üzerinde başarılı heartbeat ve restart PASS |
+| CI security | Gitleaks action işi başarısız; ayrıntılı log erişimi engelliydi | Checksum doğrulamalı resmî Gitleaks CLI ile tam geçmiş taraması | Yerel sızıntı yok; GitHub security işi PASS |
 
 ## 3. Modül bazlı sonuç
 
 | Modül | Sonuç | Doğrulanan kapsam / sınır |
 |---|---|---|
 | Frontend | PASS | Production konteyneri, 4 E2E akışı; tüm admin/form/filtre dalları değil |
-| API | PASS | SQLite gerçek HTTP, auth/contract/integration; yük/HA testi değil |
+| API | PASS | SQLite/SQL Server gerçek HTTP, auth/contract/integration; yük/HA testi değil |
 | Database — SQLite | PASS | Migration, import, kalıcılık, duplicate kontrolü |
-| Database — SQL Server | BLOCKED | Model farkı yok; gerçek migration apply/transaction testi imaj erişimi nedeniyle yapılamadı |
+| Database — SQL Server | PASS | Gerçek migration zinciri ve tekrar uygulama, import/backfill, paper/idempotency/ownership, restart; HA/kesinti yarışları değil |
 | Worker | PASS | 19 Ekim bültenini işledi; restart tekrar heartbeat üretmedi; tek instance |
 | Market Data | PASS | Resmî ZIP/CSV, import/retry/revision testleri, 4 gerçek seans, kısa backfill |
 | Scanner | PASS | Deterministik karar/parity testleri; gerçek 4 günlük DB warm-up nedeniyle 0 sembol değerlendirdi |
@@ -55,12 +58,13 @@ Dosyalar repo köküne göredir. PASS burada belirtilen kontrolün sonucudur; he
 | Forward Testing | PASS | Zaman/ownership/accounting regresyonları; gerçek uzun dönem fill/getiri NOT TESTED |
 | Paper Trading | PASS | Manuel alım/kalıcılık E2E, servis muhasebe testleri; gerçek emir yok |
 | Authentication | PASS | Kayıt/login/expired token, ownership/roller, production bootstrap; token revocation sınırı aşağıda |
-| Docker tam Compose | BLOCKED | SQL Server ve .NET imaj blob erişimi engelli |
-| Telegram / Windows / uzaktaki CI | NOT TESTED | Gerçek mesaj gönderilmedi; Windows ve GitHub Actions koşusu doğrulanmadı |
+| Docker tam Compose | PASS | Ayrı yerel test volume'leri; SQL Server + Redis + API + worker + frontend + Nginx; TLS/public production dağıtımı değil |
+| CI | PASS | Backend, frontend, browser, EF model, gerçek SQL migration ve Gitleaks: 6 iş geçti |
+| Telegram / Windows | NOT TESTED | Gerçek mesaj gönderilmedi; Windows üzerinde çalıştırılmadı |
 
 ## 4. Testler ve çalıştırma kanıtı
 
-19 Ekim son kaynak üzerinde Release build: **0 hata, 0 uyarı**. Deterministik testler **177 geçti, 0 başarısız, 0 atlandı**: Domain 3, Application 100, Integration 74. Resmî fixture ayrı koşuda **1 geçti, 0 başarısız, 0 atlandı**.
+20 Ekim SQL düzeltmesi dahil son kaynak üzerinde Release build: **0 hata, 0 uyarı**. Deterministik testler **177 geçti, 0 başarısız, 0 atlandı**: Domain 3, Application 100, Integration 74. Resmî fixture ayrı koşuda **1 geçti, 0 başarısız, 0 atlandı**.
 
 ```bash
 source /workspace/.setup/activate.sh
@@ -88,7 +92,7 @@ CHROMIUM_PATH=/usr/bin/chromium E2E_BASE_URL=http://127.0.0.1:8089 \
 
 **4 geçti, 0 başarısız, 0 atlandı; 10.7 saniye.** Nginx → production frontend konteyneri ve ayrı Development/demo API kullanıldı. Kayıt/gezinme/chart toggle/watchlist/manuel emir kalıcılığı, yanlış/expired auth, mobil login, strateji/backtest/in-app alarm kapsandı. Önceki karışmış tarayıcı logu nihai kanıt olarak kullanılmadı. Development ve production Next süreçleri aynı `.next` çıktısı üzerinde paralel çalıştırılmamalı.
 
-Her iki Compose dosyasında `.env.example` ile `config --quiet` geçti. Frontend imajı BuildKit CA secret ile build edildi, `node` kullanıcısıyla HTTP 200 verdi. Ayrı Nginx gateway frontend 200 ve API `/health/ready` Healthy verdi; Redis PONG. Bu, host API + frontend/Redis/Nginx konteyner kontrolüdür; tam SQL Server Compose değildir.
+Her iki Compose dosyasında `.env.example` ile `config --quiet` geçti. Frontend imajı BuildKit CA secret ile build edildi, `node` kullanıcısıyla HTTP 200 verdi. Ayrı Nginx gateway frontend 200 ve API `/health/ready` Healthy verdi; Redis PONG. Bu ilk kontrol host API ileydi. Aşağıdaki son kontrol ayrıca tam SQL Server Compose üzerinde yapıldı.
 
 ### Resmî veri
 
@@ -108,6 +112,22 @@ Production SQLite: 1 market, 631 symbol, 4 import, 0 duplicate `(SymbolId, Timef
 
 Yerel kanıtlar `/workspace/.audit` altındadır: `release-tests.log`, `official-smoke-final.log`, `build-final.log`, `model-sqlite.log`, `model-sqlserver.log`, `e2e-container-final.log`, `database-evidence-final.json`, `backfill-repeat.json`, `worker-resumed.log`, `worker-restart.log`. Bu dizin Git'e dahil değildir ve başka ortamda bulunmayabilir. Yerel credential/DB dosyaları paylaşılmamalıdır.
 
+## Son Docker / SQL Server doğrulaması (20 Ekim)
+
+Önceki registry erişim hatası sonraki oturumda tekrarlanmadı. SQL Server 2022 indirildi. VFS builder'da disk ve katman hazırlama sorunları için restore/publish tek SDK katmanına alındı; kullanılmayan cache temizlendi. API, worker ve frontend kaynak Dockerfile'larından build edildi. SQL Server'da gerçek migration error 1785 ve worker'da eksik ASP.NET runtime bulundu ve düzeltildi.
+
+`docker-compose.prod.yml`, cloud CA mount/SSL_CERT_FILE ve yerel imaj/container adları için repo dışı override ile başlatıldı. Gateway yalnızca loopback 8090'a bağlandı. SQL Server, Redis, API, worker, frontend ve Nginx birlikte çalıştı. Secret'lar repo dışı test env dosyasındadır. Bu test üretim ortamına yayın değildir.
+
+- Sekiz SQL Server migration uygulandı; FK `NO_ACTION`. GitHub'da boş SQL Server'a tüm zincir ve ikinci no-op uygulama geçti.
+- Production admin bootstrap PASS. 19 Ekim resmî import: 628 bar; force tekrar aynı import ID. 14–16 Ekim backfill: 3 tamamlandı, 1883 yeni bar, 0 hata.
+- SQL Server toplamı: 631 symbol, 2511 bar, 4 import, 0 duplicate bar anahtarı.
+- Aynı ClientOrderId iki kez gönderildi: 1 paper trade ve 1 hisselik pozisyon. Başka kullanıcının pozisyon erişimi 403.
+- Worker başarılı Daily heartbeat oluşturdu; warm-up eksikliği nedeniyle 0 sembol değerlendirdi.
+- SQL Server, API ve worker yeniden başlatıldı. 2511 bar, 1 trade, 4 import ve **1 başarılı heartbeat** korundu; tarama tekrarlanmadı. Frontend HTTP 200; API `/health/ready` 200 Healthy.
+- `2477224` CI koşusu: [6 iş PASS](https://github.com/recep-ui/Stockmarket/actions/runs/39406725351). Önceki SQL CI job'undaki eksik restore adımı düzeltildi. Eski Gitleaks action yerine resmî CLI checksum doğrulamasıyla çalıştırılır; tarama devre dışı bırakılmadı.
+
+Kanıtlar: `/workspace/.audit/sql-runtime-evidence.json`, `sql-migration-apply.log`, `sql-database-evidence.log`, `stack-restart.log`, `sql-after-restart.log`, `docker-api-sql-fix.log`, `docker-worker-runtime-fix.log`, `tests-sql-fix.log`, `build-sql-fix.log`. Model-check PASS tek başına SQL runtime kanıtı değildi; bu iki hata gerçek container çalıştırılarak bulundu.
+
 ## 5. Git teslimi ve kurulum
 
 - `0f9a5d2`: kullanıcı izolasyonu, EOD emir modeli, muhasebe, indikatörler, migration'lar ve regresyonlar.
@@ -115,19 +135,20 @@ Yerel kanıtlar `/workspace/.audit` altındadır: `release-tests.log`, `official
 - `0337f08`: frontend auth/form/chart/metric onarımları ve tarayıcı testleri.
 - `1fc26ec`: tarihçe geçersizleştirme, güncel analiz, backfill checkpoint/sayaç.
 - `0767e6d`: Docker ownership/startup ve CI kontrolleri.
+- `c3a7055`: ilk nihai rapor; `cd72dcd`: doğrudan Gitleaks CLI; `8cf460f`: SQL cascade düzeltmesi ve gerçek migration CI; `531dbdc`: VFS build katmanları; `2477224`: SQL CI restore; `73a2496`: worker ASP.NET runtime.
 - Dokümantasyon teslim commit'i bu raporu ve `CODEX_PROGRESS.md` dosyasını içerir; kesin son SHA için `git log -1` kullanın.
 
-Git HTTPS proxy ile branch push doğrulandı. GitHub API erişiminde Forbidden görüldü; PR oluştuğu doğrulanmadan PR var sayılmaz. Güncel teslim sonucu [ilerleme kaydındadır](../CODEX_PROGRESS.md).
+Git HTTPS proxy ile branch push doğrulandı; [PR #1](https://github.com/recep-ui/Stockmarket/pull/1) açık. Önceki GitHub erişim engeli sonraki oturumda kalktı. Güncel teslim ve commit kaydı [CODEX_PROGRESS](../CODEX_PROGRESS.md) içindedir.
 
 Kurulum ve komutlar: [README](../README.md), [DEPLOYMENT](DEPLOYMENT.md), [FORWARD_TEST_RUNBOOK](FORWARD_TEST_RUNBOOK.md). Cloud için SDK aktivasyonu `/workspace/.setup/activate.sh`; sonraki ortamda süreçler yeniden başlatılmalıdır. Onboarding install/start taslağı güncellendi; mevcut `www.borsaistanbul.com` kuralı korunup `centralus.data.mcr.microsoft.com` ve `api.github.com` erişim gereksinimleri eklendi. Taslağın kaydedilmesi ağ politikasını uygulamaz veya ortamı yayımlamaz; ayarlarda incele/kaydet ve publish gerekir.
 
 ## 6. Açık işler ve üretim kararı
 
-1. **SQL Server / tam Docker:** `centralus.data.mcr.microsoft.com` Forbidden nedeniyle backend image build, SQL Server migration apply, restart ve transaction davranışı doğrulanamadı. Ağ ayarı uygulandıktan sonra bunları gerçek staging'de çalıştırın.
+1. **Dağıtım kapsamı:** yerel izole SQL Server Compose doğrulandı. Gerçek hedef sunucudaki ağ, sertifika, kaynak limitleri ve yedek geri yükleme işlemleri ayrıca doğrulanmalı; buradaki test dış üretim yayını değildir.
 2. **Gerçek tarihçe:** en az 220 seans yüklenip coverage, missing-session ve corporate-action incelemesi tamamlanmalı. 4 günlük yükleme uzun dönem veri doğruluğunu veya forward performansını ispatlamaz.
 3. **Fiyat/model sınırları:** otomatik corporate-action adjustment kapalı; backtest survivor bias tamamen giderilmedi. Forward OPEN fill slippage/likidite modeli değildir. EOD stop/target ile backtest OHLC stop modeli farklıdır. Aşırı kısa/yüksek getirili aralıklarda annualized-return sayısal sınırları ayrıca test edilmelidir.
 4. **İşletim dayanıklılığı:** çoklu worker lease yok; yüksek eşzamanlılık ve bağlantı kesintileri sınanmadı. Backfill process içinde çalışır; crash sonrası Running job için manuel pause/resume gerekir. `forceRevisionCheck` resume'a kalıcı taşınmaz. Varsayılan portfolio ilk oluşturma yarışı için DB unique constraint bulunmaması açık bir HA riskidir.
 5. **Güvenlik/deployment:** TLS gateway hazır değil; Compose `sa` yerine sınırlı uygulama login'i, backup/restore tatbikatı ve secret yönetimi gerekir. JWT localStorage'dadır; kullanıcı disable edildiğinde mevcut token anında revoke olmaz. Runtime paket audit'i temizdir; geliştirme zincirindeki 5 high ve 79 lint uyarısı kalır.
-6. **Kapsam:** bütün UI hata/filtre/admin dalları, gerçek Telegram, Windows, yük/HA, uzun süreli forward ve uzaktaki CI sonuçları doğrulanmadı. Bunlar için PASS verilmedi.
+6. **Kapsam:** bütün UI hata/filtre/admin dalları, gerçek Telegram, Windows, yük/HA, uzun süreli forward sonuçları doğrulanmadı. Bunlar için PASS verilmedi.
 
-Yerel geliştirme ve kontrollü araştırma/sanal işlem için doğrulanmış bir temel vardır. **Genel internete açık, gözetimsiz üretim kullanımı için güvenli olduğu henüz söylenemez.** Öncelik gerçek SQL Server/Compose doğrulaması, yeterli resmî tarihçe, TLS/secret/backup ve dayanıklılık kontrolleridir. Bu sistem gerçek para işlem altyapısı olarak onaylanmamıştır.
+Yerel geliştirme ve kontrollü araştırma/sanal işlem için doğrulanmış bir temel vardır. **Genel internete açık, gözetimsiz üretim kullanımı için güvenli olduğu henüz söylenemez.** Öncelik yeterli resmî tarihçe, TLS/secret/backup ve dayanıklılık kontrolleridir. Bu sistem gerçek para işlem altyapısı olarak onaylanmamıştır.
