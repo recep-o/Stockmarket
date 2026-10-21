@@ -125,6 +125,7 @@ jobs:
         run: |
           docker compose --env-file .env.example config --quiet
           docker compose --env-file .env.example -f docker-compose.prod.yml config --quiet
+          docker compose --env-file .env.example -f docker-compose.prod.yml -f docker-compose.tls.yml config --quiet
 
   browser:
     name: Browser Workflows (real API, isolated demo database)

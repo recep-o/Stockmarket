@@ -162,7 +162,7 @@ Araç `COPY_ONLY`/`CHECKSUM`, `RESTORE VERIFYONLY`, benzersiz isimli DB'ye `REST
 
 Kalıcı backfill kuyruğu Pending/Running işleri otomatik devralır; seçenek ve sonraki tarih DB'dedir. Bir API aktif tüketici olur. Pause/Cancel devam eden tek seans isteğinin tamamlanmasını bekleyebilir. Ani süreç kaybından sonra lease en çok yaklaşık 2 dakikada devralınabilir; import SHA idempotency replay'i korur. Worker aynı timeframe kilidini aldıktan sonra heartbeat'i yeniden okur. Sunucu saatlerini senkron tutun. Bu kontroller uzun süreli yük/çok bölge HA sertifikasyonu yerine geçmez.
 
-Geliştirme bağımlılığı `braces` için GHSA-vfj7-8cjw-p6xm henüz upstream'de yayımlanmış düzeltme içermez. `npm ci` postinstall, SHA-256 ile tanınan parser'a 128 seviye nesting sınırı uygular ve normal/aşırı desenleri test eder. Audit kaydı saklanır; `--ignore-scripts` kullanılırsa ayrıca `node scripts/patch-braces.cjs` çalıştırılmalıdır. Upstream sürümü çıktığında yamayı kaldırıp bağımlılığı yükseltin. Runtime npm bağımlılıkları bu zinciri içermez.
+Geliştirme bağımlılığı `braces` için GHSA-vfj7-8cjw-p6xm henüz upstream'de yayımlanmış düzeltme içermez. `npm ci` postinstall, SHA-256 ile tanınan parser'a 128 seviye nesting sınırı uygular ve normal/aşırı desenleri test eder. Audit kaydı saklanır; `--ignore-scripts` kullanılırsa ayrıca `node scripts/patch-braces.mjs` çalıştırılmalıdır. Upstream sürümü çıktığında yamayı kaldırıp bağımlılığı yükseltin. Runtime npm bağımlılıkları bu zinciri içermez.
 
 Eski sürümle yapılan tarihçe yüklemesinden sonra, API/worker duruyken şu idempotent bakım komutu çalıştırılır:
 

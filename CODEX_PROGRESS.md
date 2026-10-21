@@ -1,6 +1,6 @@
 # Codex çalışma kaydı
 
-Son güncelleme: **21 Ekim 2026**. Kullanıcı talimatı: canlı hedef henüz yok; yerelde kalan düzeltmeleri tamamla ve dağıtım yapılandırmasını hazır bırak. Kod ve yerel runtime doğrulaması tamamlandı; PR/CI teslim adımları sürüyor. Genel üretim veya gerçek para işlemi onayı yok.
+Son güncelleme: **21 Ekim 2026**. Kullanıcı talimatı: canlı hedef henüz yok; yerelde kalan düzeltmeleri tamamla ve dağıtım yapılandırmasını hazır bırak. Kod, yerel runtime ve dağıtım hazırlığı tamamlandı. Son commit için CI kanıtı PR Checks sekmesindedir. Genel üretim veya gerçek para işlemi onayı yok.
 
 ## Amaç ve mevcut bağlam
 
@@ -51,11 +51,13 @@ Son SQL: **243 seans, 147642 bar, 631 güncel aktif hisse, 588 aktif hissede >=2
 Tam aralık coverage %95.97, 6178 eksik symbol-session: 5423 ilk gözlenen bülten öncesi,289 suspended,466 no-trade. Kaynak bültenler içinde başka missing-OHLC sınıfı tespit edilmedi; ilk gözlem resmî IPO tarihi olduğu varsayılmaz.
 **320 kurumsal işlem uyarısı /250 hisse** inceleme için korunur. Uyarılar otomatik onaylanmadı, ham fiyatlar değiştirilmedi. Gerçek uzun süreli forward getiri/fill gözlemi henüz yok.
 
-## Devam eden görev / sıradaki işler
+## Teslim ve sonraki oturum
 
-1. Yerel runtime kontrolleri tamamlandı. `runtime-final-success.json` ve `two-workers-success.json` mevcut.
-2. Dağıtım/belge commit'ini oluştur, push/PR güncelle ve yeni HEAD CI kontrollerini takip et.
-3. Onboarding taslağını yeni cookie/TLS/migration kurallarıyla kaydet; ağ/repo üyeliğini koru. Taslak kaydı publish değildir.
+- Yerel runtime kontrolleri tamamlandı; `runtime-final-success.json` ve `two-workers-success.json` mevcut.
+- `a3f2ade`: temel kod; `1a2bacf`: TLS/least-privilege/restore/deployment belgeleri. Sonraki küçük commit CommonJS lint hatasını ESM postinstall ile düzeltir ve TLS overlay'ini CI config kontrolüne ekler.
+- 21 Ekim ilk yeni CI koşusu frontend'de postinstall dosyasındaki require-import lint hatasını yakaladı. ESM düzeltmesi sonrası temiz `npm ci` ve lint yeniden doğrulandı. Güncel CI için https://github.com/recep-ui/Stockmarket/pull/1/checks kullanılmalıdır; eski6/6 sonucu yeni head yerine kabul edilmez.
+- Onboarding install/start taslağı yeni cookie/TLS/migration kurallarıyla kaydedildi; mevcut ağ/repo üyeliği korundu. **Taslak kaydı publish değildir**; ortam ayarlarında incele/kaydet ve publish gerekir.
+- Yeni oturumda tamamlanan bu işleri tekrarlama: önce git status/progress/PRchecks ve yerel readiness'i doğrula. Sonraki ayrı çalışma kullanıcı canlı hedefi seçerse dış domain/sertifika/secret entegrasyonu; aksi halde kurumsal işlem incelemesi ve zaman içinde forward gözlemidir.
 
 ## Teknik kararlar ve bilinen sınırlar
 

@@ -9,7 +9,7 @@
     "lint": "eslint",
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit",
-    "postinstall": "node scripts/patch-braces.cjs"
+    "postinstall": "node scripts/patch-braces.mjs"
   },
   "dependencies": {
     "lightweight-charts": "^5.2.1",
