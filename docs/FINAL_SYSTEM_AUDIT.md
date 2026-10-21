@@ -30,7 +30,7 @@ Tam istenen aralık ortalama coverage **%95.97**. 6178 eksik symbol-session'ın5
 
 250 hisse için320 kurumsal işlem uyarısı açıktır. Kod anlamları veya ekonomik düzeltme katsayıları uydurulmadı. İnceleme listesi yerel `/workspace/.audit/corporate-actions-review.csv` dosyasındadır; ham OHLC serisi kurumsal işlem ayarlı toplam-getiri serisi olarak sunulamaz.
 
-Yeni temel kod commit'i `a3f2ade`, dağıtım/belge commit'i `1a2bacf`; sonraki küçük commit postinstall CommonJS lint hatasını ESM ile düzeltir. Güncel CI sonucu PR Checks'ten takip edilir. Aşağıdaki ilk dört seanslık kayıtlar önceki aşamanın kanıtıdır; yukarıdaki son kapsamın yerine geçmez.
+Yeni temel kod commit'i `a3f2ade`, dağıtım/belge commit'i `1a2bacf`; `e883b6f` postinstall CommonJS lint hatasını ESM ile düzeltir. Son uygulama commit'i `e883b6f` için [CI koşusu 39590107379](https://github.com/recep-ui/Stockmarket/actions/runs/39590107379) **6/6 başarılı** tamamlandı. Aşağıdaki ilk dört seanslık kayıtlar önceki aşamanın kanıtıdır; yukarıdaki son kapsamın yerine geçmez.
 
 ## 1. Amaç, mimari ve başlangıç durumu
 

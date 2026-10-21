@@ -1,6 +1,6 @@
 # Codex çalışma kaydı
 
-Son güncelleme: **21 Ekim 2026**. Kullanıcı talimatı: canlı hedef henüz yok; yerelde kalan düzeltmeleri tamamla ve dağıtım yapılandırmasını hazır bırak. Kod, yerel runtime ve dağıtım hazırlığı tamamlandı. Son commit için CI kanıtı PR Checks sekmesindedir. Genel üretim veya gerçek para işlemi onayı yok.
+Son güncelleme: **21 Ekim 2026**. Kullanıcı talimatı: canlı hedef henüz yok; yerelde kalan düzeltmeleri tamamla ve dağıtım yapılandırmasını hazır bırak. Kod, yerel runtime ve dağıtım hazırlığı tamamlandı. Son uygulama commit'i `e883b6f` için CI **6/6 PASS**: https://github.com/recep-ui/Stockmarket/actions/runs/39590107379 . Genel üretim veya gerçek para işlemi onayı yok.
 
 ## Amaç ve mevcut bağlam
 
@@ -35,6 +35,7 @@ BIST resmî Daily bülteninden analiz, scanner, backtest ve sanal işlem üreten
 - SQLite/SQL Server model check: fark yok. Gerçek SQL mevcut DB yükseltmesi: **9 migration**.
 - SQL runtime hesabı: sysadmin=0, SELECT/INSERT=1, ALTER/CREATE TABLE=0. Yeni API bu hesapla başladı.
 - Son üç Dockerfile build PASS. Son production frontend konteyneri + ayrı demo API: **4 Playwright geçti, 13.4 saniye**; cookie özellikleri ve admin 403 hata görünürlüğü dahil.
+- ESM düzeltmesi dahil son frontend imajı `sha256:8cc2df54deed8d6b7f1901dd993adcdca5edc4eb73eb73e034ddcd07d8181953` yeniden derlendi ve yerel stack'te çalışıyor. Önceki disk doluluğu yalnızca kullanılmayan builder cache temizliğiyle çözüldü; DB/storage volume'leri korundu. Yeniden oluşturma sonrası CA/hostname doğrulamalı TLS: login HTTP200, readiness Healthy; diskte4.8GB boş alan.
 - Typecheck/build PASS; lint 0 hata / 79 uyarı. NuGet ve npm runtime audit temiz. npm dev 5 high, geçici mitigation mevcut.
 - TLS CA/hostname doğrulaması, Secure/HttpOnly/Strict cookie, custom-header eksikliğinde401 PASS.
 - Gerçek SQL'de 16 eşzamanlı ilk portföy isteği → tek portföy PASS. İki eşzamanlı scan →200/409, **628 taranan sembol**.
@@ -54,8 +55,8 @@ Tam aralık coverage %95.97, 6178 eksik symbol-session: 5423 ilk gözlenen bült
 ## Teslim ve sonraki oturum
 
 - Yerel runtime kontrolleri tamamlandı; `runtime-final-success.json` ve `two-workers-success.json` mevcut.
-- `a3f2ade`: temel kod; `1a2bacf`: TLS/least-privilege/restore/deployment belgeleri. Sonraki küçük commit CommonJS lint hatasını ESM postinstall ile düzeltir ve TLS overlay'ini CI config kontrolüne ekler.
-- 21 Ekim ilk yeni CI koşusu frontend'de postinstall dosyasındaki require-import lint hatasını yakaladı. ESM düzeltmesi sonrası temiz `npm ci` ve lint yeniden doğrulandı. Güncel CI için https://github.com/recep-ui/Stockmarket/pull/1/checks kullanılmalıdır; eski6/6 sonucu yeni head yerine kabul edilmez.
+- `a3f2ade`: temel kod; `1a2bacf`: TLS/least-privilege/restore/deployment belgeleri; `e883b6f`: CommonJS lint hatası için ESM postinstall ve TLS overlay CI config kontrolü.
+- 21 Ekim ilk yeni CI koşusu frontend'de postinstall dosyasındaki require-import lint hatasını yakaladı. ESM düzeltmesi sonrası temiz `npm ci` ve lint yeniden doğrulandı. `e883b6f` CI koşusu **39590107379: backend, frontend, browser, EF integrity, SQL migration ve secret/vulnerability işleri 6/6 başarılı**. Belge güncellemeleri dahil güncel branch için https://github.com/recep-ui/Stockmarket/pull/1/checks kullanılmalıdır.
 - Onboarding install/start taslağı yeni cookie/TLS/migration kurallarıyla kaydedildi; mevcut ağ/repo üyeliği korundu. **Taslak kaydı publish değildir**; ortam ayarlarında incele/kaydet ve publish gerekir.
 - Yeni oturumda tamamlanan bu işleri tekrarlama: önce git status/progress/PRchecks ve yerel readiness'i doğrula. Sonraki ayrı çalışma kullanıcı canlı hedefi seçerse dış domain/sertifika/secret entegrasyonu; aksi halde kurumsal işlem incelemesi ve zaman içinde forward gözlemidir.
 
