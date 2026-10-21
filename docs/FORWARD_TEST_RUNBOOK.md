@@ -39,9 +39,9 @@ curl -X POST http://localhost:5000/api/admin/market-data/import-session   -H "Au
 curl -X POST http://localhost:5000/api/admin/market-data/backfill   -H "Authorization: Bearer $BIST_ADMIN_TOKEN" -H 'Content-Type: application/json'   -d '{"startDate":"2026-10-14","endDate":"2026-10-16","forceRevisionCheck":false}'
 ```
 
-Alternatif `/admin/backfill` ekranıdır. İş ID'siyle GET `.../backfill/{id}`, POST `.../{id}/pause`, `resume`, `cancel` kullanılır. Pause/resume son kaydedilen sonraki tarihten devam eder. API restart sonrasında Running/Pending kalan iş için önce pause, sonra resume gerekir. Resume force-revision seçimini korumaz; zorunlu revision kontrolü için yeni job açın. Ağ istekleri sıralı ve aralarında en az 2 saniyedir.
+Alternatif `/admin/backfill` ekranıdır. İş ID'siyle GET `.../backfill/{id}`, POST `.../{id}/pause`, `resume`, `cancel` kullanılır. Pause/resume son kaydedilen sonraki tarihten devam eder. API restart sonrasında Running/Pending işler kalıcı checkpoint üzerinden otomatik devralınır; force-revision seçimi korunur. Ani süreç kaybında lease süresi yaklaşık 2 dakikadır. Ağ istekleri sıralı ve aralarında en az 2 saniyedir.
 
-Coverage: GET `/api/admin/market-data/coverage`; hisse boşlukları: `/coverage/{symbol}/gaps`. Dört günlük doğrulama yüklemesi warm-up için yeterli değildir; en az 220 gerçek seans yükleyin ve kurumsal işlem uyarılarını inceleyin. Daha eski yıllar için takvim ve kaynak URL erişimini ayrıca doğrulayın.
+Coverage: GET `/api/admin/market-data/coverage`; hisse boşlukları: `/coverage/{symbol}/gaps`. 242 seanslık tarihçe yüklemesi tamamlandı; en az 220 bar hazır olma durumunu hisse bazında kontrol edin ve kurumsal işlem uyarılarını inceleyin. Daha eski yıllar için takvim ve kaynak URL erişimini ayrıca doğrulayın.
 
 ## Restart ve olay müdahalesi
 
@@ -53,4 +53,4 @@ Coverage: GET `/api/admin/market-data/coverage`; hisse boşlukları: `/coverage/
 
 ## Doğrulama ve sınırlar
 
-20 Ekim son kontrolünde gerçek 14–16 ve 19 Ekim bültenleri 631 hisse / 2511 bar oluşturdu; duplicate anahtar bulunmadı. Worker heartbeat üretip yetersiz tarihçe nedeniyle işlem üretmedi. Tam yıllık ileri test performansı, piyasa icrası, SQL Server kesinti dayanıklılığı veya çoklu worker güvenliği bu sonuçtan çıkarılamaz. Güncel kanıtlar: [FINAL_SYSTEM_AUDIT](FINAL_SYSTEM_AUDIT.md).
+21 Ekim kontrolü:243 resmî seans,147642 bar,631 aktif hisse,588 aktif hissede>=220 bar ve duplicate anahtar0.250 hisse için320 kurumsal işlem uyarısı inceleme bekler. Gap sınıfları, SIGKILL sonrası backfill devamı, SQL kesintisi ve iki worker sonuçları [FINAL_SYSTEM_AUDIT](FINAL_SYSTEM_AUDIT.md) içindedir. Bu sonuçlar gerçek uzun dönem forward getirisi veya borsa icrası kanıtı değildir.

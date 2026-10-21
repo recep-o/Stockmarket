@@ -2,7 +2,7 @@
 
 Borsa İstanbul resmî günlük bültenlerinden teknik analiz, tarama, backtest ve sanal işlem üreten .NET 10 / Next.js uygulaması. Gerçek borsa emri göndermez.
 
-**20 Ekim 2026 durumu: KISMEN ÇALIŞIR.** SQLite ve SQL Server API, resmî bülten import/backfill, tarayıcı akışları ve yerel tam Docker Compose doğrulandı. Altı GitHub CI işi geçti; gerçek uzun tarihçe ve üretim işletim kontrolleri henüz tamamlanmadı. Üretim onayı verilmemiştir. Kanıtlar ve kalan sınırlamalar: [son denetim](docs/FINAL_SYSTEM_AUDIT.md), [ilerleme kaydı](CODEX_PROGRESS.md).
+**21 Ekim 2026 durumu: yerel araştırma/staging doğrulandı.** 243 resmî seans/147642 bar, kalıcı backfill, cookie oturumları, çoklu worker kilidi, sınırlı SQL hesabı, yerel TLS ve yedekten dönüş kontrolü tamamlandı.193 .NET testi+1 resmî fixture ve4 tarayıcı testi geçti. Kurumsal işlem incelemesi ve uzun dönem forward gözlemi sürer; canlı hedef henüz yok. Kanıtlar: [denetim](docs/FINAL_SYSTEM_AUDIT.md), [ilerleme](CODEX_PROGRESS.md), [yerel TLS/dağıtım](docs/DEPLOYMENT.md).
 
 ## Teknolojiler
 

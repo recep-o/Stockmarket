@@ -13,3 +13,8 @@
 .audit
 .setup
 scratch
+
+.local
+**/*.bak
+**/*.pem
+**/*.key

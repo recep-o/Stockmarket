@@ -1,0 +1,9 @@
+# Local TLS staging or direct TLS termination after installing a trusted domain certificate.
+# Base HTTP stays loopback-only; public exposure is an explicit deployment choice.
+services:
+  nginx:
+    ports: !override
+      - "${NGINX_SSL_PORT:-127.0.0.1:8443}:443"
+    volumes:
+      - ./deploy/nginx.tls.conf:/etc/nginx/nginx.conf:ro
+      - ${TLS_CERT_DIR:-./.local/tls}:/etc/nginx/tls:ro

@@ -49,16 +49,17 @@ export ConnectionStrings__SqliteConnection='Data Source=/absolute/path/bistquant
 export ConnectionStrings__Redis=''
 export BistBulletin__StoragePath=/absolute/path/marketdata
 # Jwt__Key, BootstrapAdmin__Email ve BootstrapAdmin__Password secret kaynağından sağlanır.
-dotnet run --project src/BistQuant.API -c Release --no-launch-profile -- --bootstrap-admin
+dotnet run --project src/BistQuant.API -c Release --no-launch-profile -- --migrate-only
+dotnet run --project src/BistQuant.API -c Release --no-build --no-launch-profile -- --bootstrap-admin
 unset BootstrapAdmin__Email BootstrapAdmin__Password
 dotnet run --project src/BistQuant.API -c Release --no-build --no-launch-profile --urls http://localhost:5000
 ```
 
-Bootstrap migration'ları uygular, ilk admin'i transaction içinde oluşturur ve HTTP host açmadan çıkar. Admin zaten varsa tekrar çalıştırma reddedilir; var olan bir kullanıcının rolü sessizce yükseltilmez. Production, demo kullanıcı/fiyat üretmez. Başlangıçta boş BIST market kaydı ilk resmî import sırasında oluşturulur.
+Migration komutu şemayı uygular; bootstrap ilk admin'i transaction içinde oluşturur ve HTTP host açmadan çıkar. Admin zaten varsa tekrar çalıştırma reddedilir; var olan bir kullanıcının rolü sessizce yükseltilmez. Production, demo kullanıcı/fiyat üretmez. Başlangıçta boş BIST market kaydı ilk resmî import sırasında oluşturulur.
 
 ## SQL Server ve migration'lar
 
-`DatabaseProvider=SqlServer` ile API startup migration uygular. Önce yedek alın; tek API migration uygulayıcısı çalıştırın, sonra worker ve diğer API instance'larını açın. SQL Server uygulama kullanıcısına kalıcı `sa` yerine gerekli en az yetkileri veren ayrı login oluşturmak önerilir; mevcut Compose başlangıç kolaylığı için `sa` kullanmaktadır.
+`DatabaseProvider=SqlServer` için migration ayrı `--migrate-only` sürecinde uygulanır. Önce yedek alın; migration tamamlandıktan sonra runtime servislerini başlatın. Compose API ve worker için sınırlı `bistquant_app` hesabı kullanır; ayrıntılar aşağıdadır.
 
 ```bash
 dotnet tool install --global dotnet-ef --version 10.0.11
@@ -66,7 +67,7 @@ dotnet ef migrations has-pending-model-changes --project src/BistQuant.Infrastru
 EF_PROVIDER=sqlserver dotnet ef migrations has-pending-model-changes --project src/BistQuant.Infrastructure --startup-project src/BistQuant.API
 ```
 
-Design-time factory `EF_PROVIDER` ile sağlayıcıyı seçer ve ilgili `ConnectionStrings__...` env değerini okur. `database update` öncesinde hedef bağlantıyı mutlaka doğrulayın. Her sağlayıcının migration/snapshot dosyası ayrıdır; eski migration'ları silmeyin. EF scaffolder iki snapshot bulunan assembly'de yanlış dosyayı güncelleyebilir: namespace/path diff'ini inceleyin ve iki model check'i de çalıştırın.
+Design-time factory `EF_PROVIDER` ile sağlayıcıyı seçer ve ilgili `ConnectionStrings__...` env değerini okur. `database update` öncesinde hedef bağlantıyı mutlaka doğrulayın. Her sağlayıcının migration/snapshot dosyası ayrıdır; eski migration'ları silmeyin. Snapshot sınıf ve dosya adları artık sağlayıcıya özeldir; yine namespace/path diff'ini inceleyin ve iki model check'i çalıştırın.
 
 ## Docker
 
@@ -78,7 +79,7 @@ docker compose --env-file .env -f docker-compose.prod.yml config --quiet
 docker compose --env-file .env -f docker-compose.prod.yml up -d --build
 ```
 
-Varsayılan dış port yalnızca Nginx HTTP 80'dir (`NGINX_PORT` ile değiştirilebilir). Veritabanı, Redis, API ve frontend host'a açılmaz. **443 dinleyicisi/TLS sertifikası hazır değildir**; dış TLS gateway veya gerçek Nginx TLS yapılandırmasını ayrıca kurun. Worker API liveness healthcheck geçtikten sonra başlar. Liveness migration'ın bittiğini gösterir; piyasa verisi readiness'ini garanti etmez.
+Varsayılan HTTP portu loopback 8080'dir (`NGINX_PORT` ile değiştirilebilir). Veritabanı, Redis, API ve frontend host'a açılmaz. Yerel TLS için aşağıdaki `docker-compose.tls.yml` adımlarını uygulayın; genel domain sertifikası ayrıca sağlanır. Worker API liveness healthcheck geçtikten sonra başlar. Liveness migration'ın bittiğini gösterir; piyasa verisi readiness'ini garanti etmez.
 
 İlk admin için, API imajı ve DB hazırken secret ortam değişkenlerini yalnızca tek komuta aktarın:
 
@@ -123,3 +124,50 @@ dotnet run --project src/BistQuant.Worker -c Release --no-launch-profile
 - .NET günlükleri döndürülür; Docker log büyümesini deployment log-driver limitleriyle yönetin. Çoklu worker, yük ve SQL bağlantı kesinti testleri bu raporda tamamlanmış değildir.
 
 SQL Server error 1785 onarımı: PaperTrades → PaperOrders ilişkisi SQL Server üzerinde NO ACTION kullanır. İlk kurulumun ilerleyebilmesi için eski uygulanamayan FinalHardeningUpdates adımı düzeltildi; RestrictPaperOrderTradeDeletion migration'ı mevcut DB'leri aynı kurala getirir. SQLite SET NULL davranışı korunur. İlişkili trade varken SQL Server'da order silme işlemi açıkça yönetilmelidir.
+
+## Yerel TLS ve sınırlı SQL hesabı (20 Ekim devam oturumu)
+
+Canlı hedef henüz seçilmedi. Yerel staging için:
+
+```bash
+cp .env.example .env
+# MSSQL_SA_PASSWORD, APP_DB_PASSWORD ve JWT_KEY için farklı rastgele değerler sağlayın.
+# SQL bağlantı dizesi için örnek parola üretimi: Runtime1! + openssl rand -hex 24 çıktısı.
+./scripts/create-local-tls.sh
+# Yerel sertifikayı işletim sistemi/tarayıcı güven deposuna açıkça ekleyin.
+docker compose --env-file .env -f docker-compose.prod.yml -f docker-compose.tls.yml up -d --build
+curl --cacert .local/tls/fullchain.pem https://localhost:8443/health/live
+```
+
+`bistquant-migrate`, şemayı yönetici bağlantısıyla uygular ve `bistquant_app` login'ini oluşturur/günceller. API ve worker yalnızca `SELECT/INSERT/UPDATE/DELETE` yetkili bu hesabı kullanır; runtime'da şema değiştirilmez. SQL yönetici parolası yalnızca SQL container ve tek kullanımlık migration servisinde bulunur. Üretim API'si eksik migration bulursa başlamaz. Compose dışındaki ilk kurulumda önce `--migrate-only`, sonra `--bootstrap-admin`, sonra normal host çalıştırın. Development otomatik migration davranışı korunur.
+
+Mevcut DB'yi yükseltmeden önce şu sorgunun boş sonuç verdiğini doğrulayın; eski yinelenen portföyleri bakiyelerini incelemeden silmeyin:
+
+```sql
+SELECT UserId, IsForwardTest, COUNT(*)
+FROM PaperPortfolios GROUP BY UserId, IsForwardTest HAVING COUNT(*) > 1;
+```
+
+Browser JWT'si `HttpOnly`, `SameSite=Strict`, production'da `Secure` çerezdedir. `/api` aynı HTTPS origin'den sunulur; JavaScript yalnızca oturum-var işareti tutar ve `X-Bist-Browser: 1` gönderir. `localhost` ile `127.0.0.1` host adlarını frontend/API arasında karıştırmayın. Header olmadan cookie authentication reddedilir. Bearer API istemcileri desteklenir. `/api/auth/logout` bütün eski kullanıcı oturumlarını iptal eder; devre dışı hesap ve değişen rol her istekte kontrol edilir. Eski sürüm token'ları yükseltmede yeniden giriş gerektirir.
+
+`docker-compose.tls.yml` TLS 1.2/1.3, sertifika mount'u ve loopback 8443 sağlar. Yerel self-signed sertifika 30 günlüktür; gerçek domain seçilince güvenilir CA sertifikası, yenileme ve domain yapılandırması gerekir. `NGINX_SSL_PORT` public bind'a ancak hedef ortam kararıyla değiştirilir. HTTP-only Compose, dış güvenilir TLS gateway arkasında kullanılabilir; Secure çerezler düz HTTP'de çalışmaz.
+
+SQL yedeğini farklı bir DB'ye geri yükleyip doğrulamak için:
+
+```bash
+python3 scripts/verify-sql-backup.py -- --env-file .env -f docker-compose.prod.yml
+```
+
+Araç `COPY_ONLY`/`CHECKSUM`, `RESTORE VERIFYONLY`, benzersiz isimli DB'ye `RESTORE`, `DBCC CHECKDB` çalıştırır; kaynak DB'yi değiştirmez. `.local/backups` dışarıya ayrıca güvenli kopyalanmalıdır. Yedek gerçek kullanıcı verisi içerir; dizin 0700, dosya 0600'dür. Test restore DB'si inceleme için korunur; adı çıktıda gösterilir. Disk/retention planını belirleyin. Bülten arşivi için `bist_market_data` volume'ünü de yedekleyin; SQL yedeği ZIP arşivlerini içermez.
+
+Kalıcı backfill kuyruğu Pending/Running işleri otomatik devralır; seçenek ve sonraki tarih DB'dedir. Bir API aktif tüketici olur. Pause/Cancel devam eden tek seans isteğinin tamamlanmasını bekleyebilir. Ani süreç kaybından sonra lease en çok yaklaşık 2 dakikada devralınabilir; import SHA idempotency replay'i korur. Worker aynı timeframe kilidini aldıktan sonra heartbeat'i yeniden okur. Sunucu saatlerini senkron tutun. Bu kontroller uzun süreli yük/çok bölge HA sertifikasyonu yerine geçmez.
+
+Geliştirme bağımlılığı `braces` için GHSA-vfj7-8cjw-p6xm henüz upstream'de yayımlanmış düzeltme içermez. `npm ci` postinstall, SHA-256 ile tanınan parser'a 128 seviye nesting sınırı uygular ve normal/aşırı desenleri test eder. Audit kaydı saklanır; `--ignore-scripts` kullanılırsa ayrıca `node scripts/patch-braces.cjs` çalıştırılmalıdır. Upstream sürümü çıktığında yamayı kaldırıp bağımlılığı yükseltin. Runtime npm bağımlılıkları bu zinciri içermez.
+
+Eski sürümle yapılan tarihçe yüklemesinden sonra, API/worker duruyken şu idempotent bakım komutu çalıştırılır:
+
+```bash
+docker compose --env-file .env -f docker-compose.prod.yml run --rm --no-deps bistquant-api --reconcile-market-data
+```
+
+Komut, son başarılı bültenin kayıtlarından aktif evreni ve hisse başına en son görülme tarihini düzeltir; yüklenmiş kurumsal işlem kodları için eksik inceleme uyarılarını oluşturur. Ham fiyatları değiştirmez, uyarıları onaylamaz ve işlem üretmez. Kurumsal işlem kodu varsa önceki kapanış eşit olsa bile inceleme gerekir. `CorporateActions:AutomaticAdjustmentEnabled=true` artık desteklenmeyen yalnızca-adjusted-close işlemi yapmak yerine açık hata verir; doğrulanmış tam OHLC faktörleri olmadan bu seçeneği açmayın.

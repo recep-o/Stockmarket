@@ -1,8 +1,36 @@
 # BIST Quant Scanner — nihai sistem denetimi
 
-Tarih: 19–20 Ekim 2026. Karar: **KISMEN ÇALIŞIR; genel üretim onayı yok.**
+Tarih: 21 Ekim 2026. Karar: **YEREL ARAŞTIRMA/STAGING DOĞRULANDI; genel üretim onayı yok.**
 
 Başlangıç `main`: `dcdc397f8ec3569ef564eff370a8075229fa0af1`. Çalışma branch'i: `fix/full-system-audit-production-readiness`. Önceki geliştirme korunarak mevcut mimari içinde onarımlar yapıldı. Bu rapor yalnızca çalıştırılan kontrolleri doğrulanmış sayar; geçmiş README iddiaları kanıt olarak kullanılmadı.
+
+## 21 Ekim devam oturumu: güncel sonuç
+
+Kullanıcının canlı hedefi bulunmuyor; yerel çalışma ve dağıtım yapılandırması tamamlandı. Önceki rapordaki kod/işletim eksikleri aşağıdaki kapsamda kapatıldı:
+
+| Alan | Sonuç ve kanıt |
+|---|---|
+| Kalıcı backfill | Force seçeneği/checkpoint DB'de; SIGKILL sonrası 25 seans otomatik tamamlandı,25 skipped,0 hata,0 yeni bar |
+| İş eşzamanlılığı | Yenilenen DB lease; aynı SQL DB'ye iki worker →1 toplam/1 başarılı heartbeat,627 bar,0 duplicate; iki API scan →200/409 |
+| Portföy yarışı | Owner/kind unique constraint; gerçek SQL'de16 eşzamanlı ilk istek →tek portföy |
+| Oturum güvenliği | HttpOnly/Secure/Strict cookie; custom-header kontrolü, aktiflik/rol/token-version doğrulama, logout revocation testleri |
+| SQL yetkileri | Ayrı migration süreci; runtime sysadmin=0,SELECT/INSERT=1,ALTER/CREATE TABLE=0 |
+| TLS | Yerel sertifika CA ve hostname doğrulanarak HTTPS; cookie nitelikleri test edildi; genel domain sertifikası yok |
+| Kesinti | SQL stop sırasında live200/ready503; SQL restart sonrası ready200 |
+| Yedek | 147642 bar/9 migration içeren COPY_ONLY+CHECKSUM,VERIFYONLY,ayrı DB RESTORE ve CHECKDB başarılı |
+| Tarihçe ve universe | Eski import metadata'yı geriye taşımaz; güncel üyelik son bültenden; coverage aralık dışı bar saymaz |
+| Kurumsal işlemler | Eşit önceki kapanışta bile kod varsa uyarı; eski320 kayıt tamamlandı; fiyatlar değiştirilmedi, otomatik onay yok |
+| Backtest | CAGR taşma/null ve tam kayıp testleri; gerçek THYAO 1–20 Ekim çalışması Completed,0 trade (performans kanıtı değildir) |
+| UI | Auth çerezi ve admin403 görünürlüğü dahil4 Playwright PASS; istek hatası “boşluk yok” diye sunulmaz |
+| Paketler | Runtime NuGet/npm açık0; braces dev advisory için SHA kontrollü nesting yaması, upstream advisory kaydı sürüyor |
+
+**Gerçek veri:** 2025-11-03–2026-10-20 arasında243 başarılı bülten,147642 bar,669 tarihsel sembol; son bültende631 aktif hisse ve588 aktif hissede en az220 bar. Mükerrer bar anahtarı0. Backfill#2:242 seansın238'i import,4'ü skip,0 hata; ek20Ekim worker importuyla243seans.
+
+Tam istenen aralık ortalama coverage **%95.97**. 6178 eksik symbol-session'ın5423'ü ilk gözlenen bültenden önce,289'u suspended,466'sı no-trade. Bu sınıflamada açıklanamayan missing-OHLC kalmadı; ilk gözlem resmî IPO tarihi kabul edilmez. Hisse başına mevcut ilk bardan başlayan API coverage **%99.51**; pencere tanımları farklıdır.
+
+250 hisse için320 kurumsal işlem uyarısı açıktır. Kod anlamları veya ekonomik düzeltme katsayıları uydurulmadı. İnceleme listesi yerel `/workspace/.audit/corporate-actions-review.csv` dosyasındadır; ham OHLC serisi kurumsal işlem ayarlı toplam-getiri serisi olarak sunulamaz.
+
+Yeni temel kod commit'i `a3f2ade`; dağıtım/belge commit'leri için `git log` ve PR1 kullanılmalıdır. Güncel CI sonucu PR Checks'ten takip edilir. Aşağıdaki ilk dört seanslık kayıtlar önceki aşamanın kanıtıdır; yukarıdaki son kapsamın yerine geçmez.
 
 ## 1. Amaç, mimari ve başlangıç durumu
 
@@ -51,20 +79,20 @@ Dosyalar repo köküne göredir. PASS burada belirtilen kontrolün sonucudur; he
 | API | PASS | SQLite/SQL Server gerçek HTTP, auth/contract/integration; yük/HA testi değil |
 | Database — SQLite | PASS | Migration, import, kalıcılık, duplicate kontrolü |
 | Database — SQL Server | PASS | Gerçek migration zinciri ve tekrar uygulama, import/backfill, paper/idempotency/ownership, restart; HA/kesinti yarışları değil |
-| Worker | PASS | 19 Ekim bültenini işledi; restart tekrar heartbeat üretmedi; tek instance |
-| Market Data | PASS | Resmî ZIP/CSV, import/retry/revision testleri, 4 gerçek seans, kısa backfill |
-| Scanner | PASS | Deterministik karar/parity testleri; gerçek 4 günlük DB warm-up nedeniyle 0 sembol değerlendirdi |
-| Backtest | PASS | Sentetik kontrollü serilerle causality/muhasebe ve tarayıcı formu; gerçek uzun tarihçe performansı NOT TESTED |
+| Worker | PASS | Ayrı gerçek SQL test DB'sinde iki instance →tek başarılı heartbeat; genel HA sertifikasyonu değil |
+| Market Data | PASS | 243 resmî seans, uzun backfill, güncel universe ve açıklanan gap sınıfları |
+| Scanner | PASS | Gerçek tarihçede628 sonuç; eşzamanlı taramada200/409 |
+| Backtest | PASS | Sentetik kontrollü serilerle causality/muhasebe ve tarayıcı formu; gerçek THYAO çalışması Completed/0 trade; kârlılık veya uzun forward performansı doğrulanmadı |
 | Forward Testing | PASS | Zaman/ownership/accounting regresyonları; gerçek uzun dönem fill/getiri NOT TESTED |
 | Paper Trading | PASS | Manuel alım/kalıcılık E2E, servis muhasebe testleri; gerçek emir yok |
-| Authentication | PASS | Kayıt/login/expired token, ownership/roller, production bootstrap; token revocation sınırı aşağıda |
-| Docker tam Compose | PASS | Ayrı yerel test volume'leri; SQL Server + Redis + API + worker + frontend + Nginx; TLS/public production dağıtımı değil |
+| Authentication | PASS | Kayıt/login/expired token, ownership/roller, production bootstrap; cookie ve revocation testleri dahil |
+| Docker tam Compose | PASS | Ayrı yerel test volume'leri; SQL Server + Redis + API + worker + frontend + Nginx; yerel TLS dahil; public deployment yapılmadı |
 | CI | PASS | Backend, frontend, browser, EF model, gerçek SQL migration ve Gitleaks: 6 iş geçti |
 | Telegram / Windows | NOT TESTED | Gerçek mesaj gönderilmedi; Windows üzerinde çalıştırılmadı |
 
 ## 4. Testler ve çalıştırma kanıtı
 
-20 Ekim SQL düzeltmesi dahil son kaynak üzerinde Release build: **0 hata, 0 uyarı**. Deterministik testler **177 geçti, 0 başarısız, 0 atlandı**: Domain 3, Application 100, Integration 74. Resmî fixture ayrı koşuda **1 geçti, 0 başarısız, 0 atlandı**.
+20 Ekim SQL düzeltmesi dahil son kaynak üzerinde Release build: **0 hata, 0 uyarı**. Deterministik testler **193 geçti, 0 başarısız, 0 atlandı**: Domain 3, Application 109, Integration 81. Resmî fixture ayrı koşuda **1 geçti, 0 başarısız, 0 atlandı**.
 
 ```bash
 source /workspace/.setup/activate.sh
@@ -80,7 +108,7 @@ EF_PROVIDER=sqlserver dotnet ef migrations has-pending-model-changes --project s
 
 İki EF model kontrolünde fark yok. Bu kontrol SQL Server'a bağlanıp migration uygulamaz. NuGet vulnerability sonucu sıfır.
 
-Frontend: `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build` başarılı. Lint **0 hata / 79 uyarı**. `npm audit --omit=dev`: sıfır; tam audit: geliştirme araç zincirinde braces/micromatch/fast-glob/Next ESLint üzerinden **5 high**, kullanılabilir fix bildirilmedi.
+Frontend: `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build` başarılı. Lint **0 hata / 79 uyarı**. `npm audit --omit=dev`: sıfır; tam audit: geliştirme araç zincirinde braces/micromatch/fast-glob/Next ESLint üzerinden **5 high**, kullanılabilir upstream fix bildirilmedi; postinstall nesting mitigation ve regresyon kontrolü eklendi.
 
 20 Ekim tek, temiz E2E koşusu:
 
@@ -90,7 +118,7 @@ CHROMIUM_PATH=/usr/bin/chromium E2E_BASE_URL=http://127.0.0.1:8089 \
   npm run test:e2e -- --output=/workspace/.audit/e2e-final-artifacts
 ```
 
-**4 geçti, 0 başarısız, 0 atlandı; 10.7 saniye.** Nginx → production frontend konteyneri ve ayrı Development/demo API kullanıldı. Kayıt/gezinme/chart toggle/watchlist/manuel emir kalıcılığı, yanlış/expired auth, mobil login, strateji/backtest/in-app alarm kapsandı. Önceki karışmış tarayıcı logu nihai kanıt olarak kullanılmadı. Development ve production Next süreçleri aynı `.next` çıktısı üzerinde paralel çalıştırılmamalı.
+**4 geçti, 0 başarısız, 0 atlandı; son koşu13.4 saniye.** Nginx → production frontend konteyneri ve ayrı Development/demo API kullanıldı. Kayıt/gezinme/chart toggle/watchlist/manuel emir kalıcılığı, yanlış/expired auth, mobil login, strateji/backtest/in-app alarm kapsandı. Önceki karışmış tarayıcı logu nihai kanıt olarak kullanılmadı. Development ve production Next süreçleri aynı `.next` çıktısı üzerinde paralel çalıştırılmamalı.
 
 Her iki Compose dosyasında `.env.example` ile `config --quiet` geçti. Frontend imajı BuildKit CA secret ile build edildi, `node` kullanıcısıyla HTTP 200 verdi. Ayrı Nginx gateway frontend 200 ve API `/health/ready` Healthy verdi; Redis PONG. Bu ilk kontrol host API ileydi. Aşağıdaki son kontrol ayrıca tam SQL Server Compose üzerinde yapıldı.
 
@@ -142,13 +170,14 @@ Git HTTPS proxy ile branch push doğrulandı; [PR #1](https://github.com/recep-u
 
 Kurulum ve komutlar: [README](../README.md), [DEPLOYMENT](DEPLOYMENT.md), [FORWARD_TEST_RUNBOOK](FORWARD_TEST_RUNBOOK.md). Cloud için SDK aktivasyonu `/workspace/.setup/activate.sh`; sonraki ortamda süreçler yeniden başlatılmalıdır. Onboarding install/start taslağı güncellendi; mevcut `www.borsaistanbul.com` kuralı korunup `centralus.data.mcr.microsoft.com` ve `api.github.com` erişim gereksinimleri eklendi. Taslağın kaydedilmesi ağ politikasını uygulamaz veya ortamı yayımlamaz; ayarlarda incele/kaydet ve publish gerekir.
 
-## 6. Açık işler ve üretim kararı
+## 6. Kalan sınırlar ve üretim kararı
 
-1. **Dağıtım kapsamı:** yerel izole SQL Server Compose doğrulandı. Gerçek hedef sunucudaki ağ, sertifika, kaynak limitleri ve yedek geri yükleme işlemleri ayrıca doğrulanmalı; buradaki test dış üretim yayını değildir.
-2. **Gerçek tarihçe:** en az 220 seans yüklenip coverage, missing-session ve corporate-action incelemesi tamamlanmalı. 4 günlük yükleme uzun dönem veri doğruluğunu veya forward performansını ispatlamaz.
-3. **Fiyat/model sınırları:** otomatik corporate-action adjustment kapalı; backtest survivor bias tamamen giderilmedi. Forward OPEN fill slippage/likidite modeli değildir. EOD stop/target ile backtest OHLC stop modeli farklıdır. Aşırı kısa/yüksek getirili aralıklarda annualized-return sayısal sınırları ayrıca test edilmelidir.
-4. **İşletim dayanıklılığı:** çoklu worker lease yok; yüksek eşzamanlılık ve bağlantı kesintileri sınanmadı. Backfill process içinde çalışır; crash sonrası Running job için manuel pause/resume gerekir. `forceRevisionCheck` resume'a kalıcı taşınmaz. Varsayılan portfolio ilk oluşturma yarışı için DB unique constraint bulunmaması açık bir HA riskidir.
-5. **Güvenlik/deployment:** TLS gateway hazır değil; Compose `sa` yerine sınırlı uygulama login'i, backup/restore tatbikatı ve secret yönetimi gerekir. JWT localStorage'dadır; kullanıcı disable edildiğinde mevcut token anında revoke olmaz. Runtime paket audit'i temizdir; geliştirme zincirindeki 5 high ve 79 lint uyarısı kalır.
-6. **Kapsam:** bütün UI hata/filtre/admin dalları, gerçek Telegram, Windows, yük/HA, uzun süreli forward sonuçları doğrulanmadı. Bunlar için PASS verilmedi.
+1. **Kullanıcının kapsamı:** canlı hedef/domain seçilmedi. Yerel TLS ve dağıtım yapılandırması hazır; genel CA/domain yenileme, dış secret manager ve hedef kaynak limitleri seçilecek ortamda uygulanır.
+2. **Finansal veri incelemesi:**320 kurumsal işlem uyarısı için doğrulanmış olay/faktör incelemesi gerekir. Ham fiyatlar otomatik düzeltilmedi. Survivorship bias tamamen giderilmedi; ilk gözlem IPO tarihi sayılmaz. Uzun süreli ileri test gelecekteki seans gözlemi gerektirir.
+3. **İşletim kapsamı:** lease/crash/SQL outage/iki worker ve sınırlı eşzamanlılık kontrolleri geçti. Uzun process-pause, saat kayması, çok bölge konsensüs, sürdürülebilir büyük yük ve bütün arıza birleşimleri sertifiye edilmedi.
+4. **Bakım:** npm dev zincirinde upstream5 high advisory devam eder; yerel mitigation uygulanır. 79 lint uyarısı var,0 hata. Yayımlanmış düzeltme çıkınca geçici yama kaldırılmalı. Yeni yılların resmî takvimi doğrulanmalıdır.
+5. **Sınanmayanlar:** Windows, gerçek Telegram teslimi ve tüm UI dalları. Gerçek para/borsa emri yok; dış deployment veya merge yapılmadı.
 
-Yerel geliştirme ve kontrollü araştırma/sanal işlem için doğrulanmış bir temel vardır. **Genel internete açık, gözetimsiz üretim kullanımı için güvenli olduğu henüz söylenemez.** Öncelik yeterli resmî tarihçe, TLS/secret/backup ve dayanıklılık kontrolleridir. Bu sistem gerçek para işlem altyapısı olarak onaylanmamıştır.
+Yerel araştırma ve kontrollü sanal işlem doğrulanmıştır. Üretim altyapısı seçilmeden ve finansal veri incelemeleri tamamlanmadan gözetimsiz genel üretim/kârlılık onayı verilmez. Önceki lease, Task.Run recovery, force seçeneği kaybı, portfolio race, localStorage JWT, sınırsız SQL hesabı ve TLS/restore hazırlığı açıkları bu oturumda ele alınmıştır.
+
+Son kanıtlar `/workspace/.audit`: `remaining-tests-final.log`, `remaining-official-fixture.log`, `docker-*-final.log`, `e2e-final.log`, `runtime-final.log`, `two-workers.log`, `history-final.log`, `data-quality.log`, `backup-restore-final.log`, `real-backtest.log`. Credential dosyalarını paylaşmayın.

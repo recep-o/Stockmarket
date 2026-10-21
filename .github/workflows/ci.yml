@@ -147,7 +147,7 @@ jobs:
       - run: npm run build
         working-directory: frontend
         env:
-          NEXT_PUBLIC_API_URL: http://localhost:5000/api
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:5000/api
       - name: Start API and production frontend
         run: |
           ASPNETCORE_ENVIRONMENT=Development ConnectionStrings__Redis='' ConnectionStrings__SqliteConnection='Data Source=/tmp/bistquant-e2e.db' dotnet run --project src/BistQuant.API -c Release --no-build --no-launch-profile --urls http://127.0.0.1:5000 > /tmp/api.log 2>&1 &
