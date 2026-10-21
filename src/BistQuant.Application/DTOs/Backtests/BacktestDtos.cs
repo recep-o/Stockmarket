@@ -40,7 +40,7 @@ public record BacktestResultDto(
     int LosingTrades,
     decimal WinRate,
     decimal TotalReturn,
-    decimal AnnualizedReturn,
+    decimal? AnnualizedReturn,
     decimal AverageWin,
     decimal AverageLoss,
     decimal? ProfitFactor,

@@ -282,7 +282,7 @@ export interface BacktestResultDto {
   losingTrades: number;
   winRate: number;
   totalReturn: number;
-  annualizedReturn: number;
+  annualizedReturn: number | null;
   averageWin: number;
   averageLoss: number;
   profitFactor: number | null;

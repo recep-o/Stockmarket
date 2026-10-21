@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using BistQuant.Application.Common.Interfaces;
 using BistQuant.Application.DTOs.Backfill;
 using BistQuant.Domain.Entities;
@@ -17,7 +16,6 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
     private readonly IMarketSessionCalendar _sessionCalendar;
     private readonly ILogger<BistBulletinBackfillService> _logger;
 
-    private static readonly ConcurrentDictionary<long, CancellationTokenSource> ActiveJobTokens = new();
 
     public BistBulletinBackfillService(
         IServiceScopeFactory scopeFactory,
@@ -64,7 +62,8 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
         {
             StartDate = startDate,
             EndDate = endDate,
-            CurrentDate = tradingDays.FirstOrDefault(),
+            CurrentDate = tradingDays.Count == 0 ? null : tradingDays[0],
+            ForceRevisionCheck = forceRevisionCheck,
             Status = BackfillJobStatus.Pending,
             SessionsTotal = tradingDays.Count,
             SessionsCompleted = 0,
@@ -80,11 +79,6 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
 
         _logger.LogInformation("Created BackfillJob #{JobId} for range {Start} to {End} ({Total} trading sessions).",
             job.Id, startDate, endDate, job.SessionsTotal);
-
-        var cts = new CancellationTokenSource();
-        ActiveJobTokens[job.Id] = cts;
-
-        _ = Task.Run(() => ExecuteBackfillLoopAsync(job.Id, tradingDays, forceRevisionCheck, cts.Token));
 
         return ToDto(job);
     }
@@ -120,12 +114,6 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
         job.Status = BackfillJobStatus.Paused;
         await _context.SaveChangesAsync(cancellationToken);
 
-        if (ActiveJobTokens.TryRemove(jobId, out var cts))
-        {
-            cts.Cancel();
-            cts.Dispose();
-        }
-
         _logger.LogInformation("BackfillJob #{JobId} has been requested to pause.", jobId);
         return true;
     }
@@ -138,26 +126,8 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
             return false;
         }
 
-        job.Status = BackfillJobStatus.Running;
+        job.Status = BackfillJobStatus.Pending;
         await _context.SaveChangesAsync(cancellationToken);
-
-        var fromDate = job.CurrentDate ?? job.StartDate;
-        var tradingDays = new List<DateOnly>();
-        for (var d = fromDate; d <= job.EndDate; d = d.AddDays(1))
-        {
-            if (_sessionCalendar.IsTradingDay(d))
-            {
-                tradingDays.Add(d);
-            }
-        }
-
-        var cts = new CancellationTokenSource();
-        ActiveJobTokens[job.Id] = cts;
-
-        _logger.LogInformation("Resuming BackfillJob #{JobId} from {CurrentDate} ({Remaining} sessions).",
-            job.Id, fromDate, tradingDays.Count);
-
-        _ = Task.Run(() => ExecuteBackfillLoopAsync(job.Id, tradingDays, false, cts.Token));
 
         return true;
     }
@@ -165,7 +135,7 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
     public async Task<bool> CancelBackfillAsync(long jobId, CancellationToken cancellationToken = default)
     {
         var job = await _context.BackfillJobs.FirstOrDefaultAsync(j => j.Id == jobId, cancellationToken);
-        if (job == null || job.Status == BackfillJobStatus.Completed || job.Status == BackfillJobStatus.Cancelled || job.Status == BackfillJobStatus.Failed)
+        if (job == null || job.Status == BackfillJobStatus.CompletedWithErrors || job.Status == BackfillJobStatus.Completed || job.Status == BackfillJobStatus.Cancelled || job.Status == BackfillJobStatus.Failed)
         {
             return false;
         }
@@ -174,140 +144,68 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
         job.CompletedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync(cancellationToken);
 
-        if (ActiveJobTokens.TryRemove(jobId, out var cts))
-        {
-            cts.Cancel();
-            cts.Dispose();
-        }
-
         _logger.LogInformation("BackfillJob #{JobId} has been cancelled.", jobId);
         return true;
     }
 
-    private async Task ExecuteBackfillLoopAsync(
-        long jobId,
-        List<DateOnly> tradingDays,
-        bool forceRevisionCheck,
-        CancellationToken cancellationToken)
+    // Called by the hosted dispatcher while holding the shared backfill lease.
+    // Import and checkpoint use separate contexts: importer rollback may clear its tracker.
+    public async Task ExecuteJobAsync(long jobId, CancellationToken cancellationToken)
     {
         using var scope = _scopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
-        var provider = scope.ServiceProvider.GetRequiredService<IBistDailyBulletinMarketDataProvider>();
+        var claimed = await context.BackfillJobs
+            .Where(j => j.Id == jobId && (j.Status == BackfillJobStatus.Pending || j.Status == BackfillJobStatus.Running))
+            .ExecuteUpdateAsync(s => s.SetProperty(j => j.Status, BackfillJobStatus.Running), cancellationToken);
+        if (claimed == 0) return;
+        var job = await context.BackfillJobs.AsNoTracking().SingleAsync(j => j.Id == jobId, cancellationToken);
 
-        var job = await context.BackfillJobs.FirstOrDefaultAsync(j => j.Id == jobId);
-        if (job == null) return;
-
-        job.Status = BackfillJobStatus.Running;
-        await context.SaveChangesAsync(CancellationToken.None);
-
-        try
+        for (var date = job.CurrentDate ?? job.StartDate; date <= job.EndDate; date = date.AddDays(1))
         {
-            foreach (var sessionDate in tradingDays)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_sessionCalendar.IsTradingDay(date)) continue;
+            var status = await context.BackfillJobs.Where(j => j.Id == jobId).Select(j => j.Status)
+                .SingleAsync(cancellationToken);
+            if (status != BackfillJobStatus.Running) return;
+            int completed = 0, skipped = 0, failed = 0, bars = 0;
+            string? error = null;
+            try
             {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    _logger.LogInformation("BackfillJob #{JobId} cancellation or pause requested.", jobId);
-                    return;
-                }
-
-                // Refresh job status from db in case user requested pause or cancel externally
-                var currentStatus = await context.BackfillJobs
-                    .Where(j => j.Id == jobId)
-                    .Select(j => j.Status)
-                    .FirstOrDefaultAsync(CancellationToken.None);
-
-                if (currentStatus == BackfillJobStatus.Paused || currentStatus == BackfillJobStatus.Cancelled)
-                {
-                    return;
-                }
-
-                job.CurrentDate = sessionDate;
-
-                try
-                {
-                    var prior = await context.MarketDataImports.AsNoTracking()
-                        .FirstOrDefaultAsync(i => i.SessionDate == sessionDate && i.IsCurrent && i.Status == MarketDataImportStatus.Success, cancellationToken);
-                    var import = await provider.ImportBulletinForDateAsync(sessionDate, forceRevisionCheck, cancellationToken);
-                    if (import.Status == MarketDataImportStatus.Success && prior?.Sha256 == import.Sha256)
-                    {
-                        job.SessionsSkipped++;
-                    }
-                    else if (import.Status == MarketDataImportStatus.Success)
-                    {
-                        job.SessionsCompleted++;
-                        job.BarsInserted += import.PriceBarsInserted;
-                    }
-                    else if (import.Status == MarketDataImportStatus.Skipped)
-                    {
-                        job.SessionsSkipped++;
-                    }
-                    else
-                    {
-                        job.SessionsFailed++;
-                        job.LastError = import.ErrorMessage;
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    job.SessionsFailed++;
-                    job.LastError = ex.Message;
-                    _logger.LogWarning(ex, "BackfillJob #{JobId}: failed to import bulletin for session {Date}", jobId, sessionDate);
-                }
-
-                // Checkpoint the next date, so pause/resume does not count the last session twice.
-                job.CurrentDate = sessionDate.AddDays(1);
-                await context.SaveChangesAsync(CancellationToken.None);
-
-                // Politeness delay: min 2000 ms sequential delay between remote bulletin HTTP requests
-                try
-                {
-                    await Task.Delay(2000, cancellationToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
+                using var importScope = _scopeFactory.CreateScope();
+                var importContext = importScope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+                var provider = importScope.ServiceProvider.GetRequiredService<IBistDailyBulletinMarketDataProvider>();
+                var prior = await importContext.MarketDataImports.AsNoTracking()
+                    .FirstOrDefaultAsync(i => i.SessionDate == date && i.IsCurrent && i.Status == MarketDataImportStatus.Success, cancellationToken);
+                var import = await provider.ImportBulletinForDateAsync(date, job.ForceRevisionCheck, cancellationToken);
+                if (import.Status == MarketDataImportStatus.Skipped ||
+                    (import.Status == MarketDataImportStatus.Success && prior?.Sha256 == import.Sha256)) skipped = 1;
+                else if (import.Status == MarketDataImportStatus.Success) { completed = 1; bars = import.PriceBarsInserted; }
+                else { failed = 1; error = import.ErrorMessage; }
             }
-
-            // Loop finished successfully
-            job.CompletedAt = DateTime.UtcNow;
-            if (job.SessionsFailed > 0 && job.SessionsCompleted > 0)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex)
             {
-                job.Status = BackfillJobStatus.CompletedWithErrors;
+                failed = 1; error = ex.Message;
+                _logger.LogWarning(ex, "BackfillJob {JobId}: failed session {Date}", jobId, date);
             }
-            else if (job.SessionsFailed > 0 && job.SessionsCompleted == 0)
-            {
-                job.Status = BackfillJobStatus.Failed;
-            }
-            else
-            {
-                job.Status = BackfillJobStatus.Completed;
-            }
-
-            await context.SaveChangesAsync(CancellationToken.None);
-            _logger.LogInformation("BackfillJob #{JobId} finished with status {Status}. Completed: {Completed}, Skipped: {Skipped}, Failed: {Failed}",
-                jobId, job.Status, job.SessionsCompleted, job.SessionsSkipped, job.SessionsFailed);
+            // Do not overwrite a concurrent pause/cancel. A committed import is checkpointed
+            // even if pause arrived during its request. After a crash SHA idempotency handles replay.
+            var next = date.AddDays(1);
+            await context.BackfillJobs.Where(j => j.Id == jobId).ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.CurrentDate, next)
+                .SetProperty(j => j.SessionsCompleted, j => j.SessionsCompleted + completed)
+                .SetProperty(j => j.SessionsSkipped, j => j.SessionsSkipped + skipped)
+                .SetProperty(j => j.SessionsFailed, j => j.SessionsFailed + failed)
+                .SetProperty(j => j.BarsInserted, j => j.BarsInserted + bars)
+                .SetProperty(j => j.LastError, j => error ?? j.LastError), cancellationToken);
+            await Task.Delay(2000, cancellationToken);
         }
-        catch (OperationCanceledException)
-        {
-            _logger.LogInformation("BackfillJob #{JobId} loop was cancelled.", jobId);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "BackfillJob #{JobId} encountered fatal error.", jobId);
-            job.Status = BackfillJobStatus.Failed;
-            job.LastError = ex.Message;
-            job.CompletedAt = DateTime.UtcNow;
-            await context.SaveChangesAsync(CancellationToken.None);
-        }
-        finally
-        {
-            ActiveJobTokens.TryRemove(jobId, out _);
-        }
+        job = await context.BackfillJobs.AsNoTracking().SingleAsync(j => j.Id == jobId, cancellationToken);
+        var finalStatus = job.SessionsFailed == 0 ? BackfillJobStatus.Completed
+            : job.SessionsCompleted + job.SessionsSkipped > 0 ? BackfillJobStatus.CompletedWithErrors : BackfillJobStatus.Failed;
+        await context.BackfillJobs.Where(j => j.Id == jobId && j.Status == BackfillJobStatus.Running)
+            .ExecuteUpdateAsync(s => s.SetProperty(j => j.Status, finalStatus)
+                .SetProperty(j => j.CompletedAt, DateTime.UtcNow), cancellationToken);
     }
 
     public async Task<BackfillProgress> BackfillRangeAsync(
@@ -363,6 +261,7 @@ public class BistBulletinBackfillService : IBistBulletinBackfillService
                     failedCount++;
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 failedCount++;

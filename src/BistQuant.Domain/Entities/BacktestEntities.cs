@@ -60,7 +60,7 @@ public class BacktestResult : BaseEntity<long>
 
     public decimal WinRate { get; set; } // %
     public decimal TotalReturn { get; set; } // %
-    public decimal AnnualizedReturn { get; set; } // %
+    public decimal? AnnualizedReturn { get; set; } // %
 
     public decimal AverageWin { get; set; }
     public decimal AverageLoss { get; set; }

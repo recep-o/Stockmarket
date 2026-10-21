@@ -3,7 +3,6 @@ using System;
 using BistQuant.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 #nullable disable
@@ -11,9 +10,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace BistQuant.Infrastructure.Migrations.Sqlite
 {
     [DbContext(typeof(BistQuantDbContext))]
-    partial class BistQuantDbContextModelSnapshot : ModelSnapshot
+    partial class SqliteBistQuantDbContextModelSnapshot : ModelSnapshot
     {
-        /// <inheritdoc />
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
@@ -139,6 +137,9 @@ namespace BistQuant.Infrastructure.Migrations.Sqlite
                     b.Property<DateOnly>("EndDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("ForceRevisionCheck")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("LastError")
                         .HasMaxLength(2000)
                         .HasColumnType("TEXT");
@@ -162,6 +163,7 @@ namespace BistQuant.Infrastructure.Migrations.Sqlite
                         .HasColumnType("TEXT");
 
                     b.Property<byte>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("UpdatedAt")
@@ -181,7 +183,7 @@ namespace BistQuant.Infrastructure.Migrations.Sqlite
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
-                    b.Property<decimal>("AnnualizedReturn")
+                    b.Property<decimal?>("AnnualizedReturn")
                         .HasPrecision(10, 4)
                         .HasColumnType("TEXT");
 
@@ -497,6 +499,25 @@ namespace BistQuant.Infrastructure.Migrations.Sqlite
                         .IsUnique();
 
                     b.ToTable("DailyInstrumentMarketStats");
+                });
+
+            modelBuilder.Entity("BistQuant.Domain.Entities.ExecutionLease", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ExpiresAtTicks")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Owner")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Name");
+
+                    b.ToTable("ExecutionLeases");
                 });
 
             modelBuilder.Entity("BistQuant.Domain.Entities.ForwardTestDailyReport", b =>
@@ -1062,7 +1083,8 @@ namespace BistQuant.Infrastructure.Migrations.Sqlite
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("UserId", "IsForwardTest")
+                        .IsUnique();
 
                     b.ToTable("PaperPortfolios");
                 });
@@ -1549,6 +1571,9 @@ namespace BistQuant.Infrastructure.Migrations.Sqlite
 
                     b.Property<string>("TelegramChatId")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("TokenVersion")
+                        .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("TEXT");

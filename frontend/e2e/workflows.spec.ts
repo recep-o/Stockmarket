@@ -11,6 +11,11 @@ test("registration, API screens, watchlist and paper order persist", async ({ pa
   await page.locator('button[type="submit"]').click();
   await expect(page).toHaveURL(/dashboard/);
   await expect(page.getByText("Browser Audit").first()).toBeVisible();
+  const session = (await page.context().cookies()).find(c => c.name === "bistquant_session");
+  expect(session?.httpOnly).toBe(true);
+  expect(session?.sameSite).toBe("Strict");
+  expect(await page.evaluate(() => localStorage.getItem("bistquant_auth_token"))).toBeNull();
+  expect(await page.evaluate(() => document.cookie)).not.toContain("bistquant_session=");
 
   for (const route of ["scanner", "stocks/ASELS", "strategies", "backtests", "forward-testing", "alerts"]) {
     await page.locator(`a[href="/${route}"]`).first().click();
@@ -56,10 +61,10 @@ test("invalid login and expired token show recoverable authentication flow", asy
   await page.locator('input[type="password"]').fill("InvalidPassword123!");
   await page.locator('button[type="submit"]').click();
   await expect(page.getByText(/Invalid email or password/)).toBeVisible();
-  await page.evaluate(() => localStorage.setItem("bistquant_auth_token", "expired.invalid.token"));
+  await page.evaluate(() => localStorage.setItem("bistquant_session_present", "1"));
   await page.goto("/paper-trading");
   await expect(page).toHaveURL(/login/);
-  expect(await page.evaluate(() => localStorage.getItem("bistquant_auth_token"))).toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem("bistquant_session_present"))).toBeNull();
 });
 
 test("mobile login fits viewport", async ({ page }) => {
@@ -102,4 +107,6 @@ test("strategy rule, backtest metrics and in-app alert work through forms", asyn
   await page.getByRole("button", { name: "Terminal İçi (In-App)" }).click();
   await page.getByRole("button", { name: "Alarmı Aktifleştir" }).click();
   await expect(page.getByText(/Alarm Başarıyla Kuruldu/)).toBeVisible();
+  await page.goto("/admin/backfill");
+  await expect(page.getByText(/API Hatası \(403\)/)).toBeVisible();
 });

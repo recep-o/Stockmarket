@@ -64,7 +64,10 @@ public class ScannerController : ControllerBase
         [FromQuery] Timeframe timeframe = Timeframe.Daily,
         CancellationToken cancellationToken = default)
     {
-        var results = await _scannerService.ScanUniverseAsync(timeframe, cancellationToken);
+        var leases = HttpContext.RequestServices.GetRequiredService<BistQuant.Infrastructure.Services.Coordination.DatabaseLeaseProvider>();
+        await using var lease = await leases.TryAcquireAsync($"market-scan:{timeframe}", cancellationToken);
+        if (lease == null) return Conflict(ApiResponse<int>.Fail("A scan for this timeframe is already running."));
+        var results = await _scannerService.ScanUniverseAsync(timeframe, lease.Token);
         return Ok(ApiResponse<int>.Ok(results.Count, $"Successfully scanned {results.Count} symbols across {timeframe}."));
     }
 }

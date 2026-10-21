@@ -85,8 +85,17 @@ public class Worker : BackgroundService
 
     private async Task TryRunScanAsync(Timeframe timeframe, CancellationToken stoppingToken)
     {
+        var leases = _serviceProvider.GetRequiredService<BistQuant.Infrastructure.Services.Coordination.DatabaseLeaseProvider>();
+        await using var lease = await leases.TryAcquireAsync($"market-scan:{timeframe}", stoppingToken);
+        if (lease == null) return;
+        stoppingToken = lease.Token;
         using var scope = _serviceProvider.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var lastCompleted = await context.WorkerHeartbeats.AsNoTracking()
+            .Where(h => h.Timeframe == timeframe && h.Success && h.CompletedAt.HasValue)
+            .Select(h => h.CompletedAt).MaxAsync(stoppingToken);
+        if (lastCompleted.HasValue) _lastCompletedMap[timeframe] = lastCompleted.Value;
+        if (!_scheduler.GetDueTimeframes(DateTime.UtcNow, _lastCompletedMap).Contains(timeframe)) return;
         var scanner = scope.ServiceProvider.GetRequiredService<IMarketScannerService>();
 
         var expectedCandleClose = _sessionCalendar.GetLastClosedCandleTimeUtc(timeframe, DateTime.UtcNow);
@@ -208,6 +217,7 @@ public class Worker : BackgroundService
             _logger.LogInformation("Background scan for {Timeframe} completed: {Count} symbols evaluated (latest data: {DataTs}).",
                 timeframe, results.Count, latestBar?.Timestamp.ToString("yyyy-MM-dd HH:mm:ss") ?? "None");
         }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
             heartbeat.CompletedAt = DateTime.UtcNow;

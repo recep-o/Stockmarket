@@ -355,13 +355,7 @@ public class BacktestEngine : IBacktestEngine
             var totalDays = (decimal)(run.EndDate - run.StartDate).TotalDays;
             if (totalDays < 1) totalDays = 1;
             decimal finalEquity = cash + openPositions.Sum(p => p.Value.Quantity * latestPrices.GetValueOrDefault(p.Key, p.Value.EntryPrice));
-            decimal annualizedReturn = 0;
-            if (request.InitialCapital > 0 && finalEquity > 0)
-            {
-                double ratio = (double)(finalEquity / request.InitialCapital);
-                double exponent = 365.0 / (double)totalDays;
-                annualizedReturn = Math.Round(((decimal)Math.Pow(ratio, exponent) - 1m) * 100m, 2);
-            }
+            var annualizedReturn = PerformanceMath.AnnualizedReturn(request.InitialCapital, finalEquity, (double)totalDays);
 
             decimal netWins = trades.Where(t => t.NetPnL > 0).Sum(t => t.NetPnL);
             decimal netLosses = Math.Abs(trades.Where(t => t.NetPnL < 0).Sum(t => t.NetPnL));

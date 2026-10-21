@@ -20,7 +20,7 @@ public class MigrationModelConsistencyTests
         using var context = new BistQuantDbContext(options);
         var differ = context.GetService<IMigrationsModelDiffer>();
         var designModel = context.GetService<IDesignTimeModel>().Model.GetRelationalModel();
-        var snapshot = new BistQuant.Infrastructure.Migrations.Sqlite.BistQuantDbContextModelSnapshot();
+        var snapshot = new BistQuant.Infrastructure.Migrations.Sqlite.SqliteBistQuantDbContextModelSnapshot();
         var snapshotModel = GetFinalizedRelationalModel(context, snapshot);
 
         bool hasDifferences = differ.HasDifferences(snapshotModel, designModel);
@@ -37,7 +37,7 @@ public class MigrationModelConsistencyTests
         using var context = new BistQuantDbContext(options);
         var differ = context.GetService<IMigrationsModelDiffer>();
         var designModel = context.GetService<IDesignTimeModel>().Model.GetRelationalModel();
-        var snapshot = new BistQuant.Infrastructure.Migrations.SqlServer.BistQuantDbContextModelSnapshot();
+        var snapshot = new BistQuant.Infrastructure.Migrations.SqlServer.SqlServerBistQuantDbContextModelSnapshot();
         var snapshotModel = GetFinalizedRelationalModel(context, snapshot);
 
         bool hasDifferences = differ.HasDifferences(snapshotModel, designModel);

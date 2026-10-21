@@ -10,6 +10,8 @@ public class BackfillJob : BaseEntity<long>
     public DateOnly? CurrentDate { get; set; }
     public BackfillJobStatus Status { get; set; } = BackfillJobStatus.Pending;
 
+    public bool ForceRevisionCheck { get; set; }
+
     public int SessionsTotal { get; set; }
     public int SessionsCompleted { get; set; }
     public int SessionsSkipped { get; set; }

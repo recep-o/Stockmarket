@@ -7,11 +7,17 @@ namespace BistQuant.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    public static async Task InitializeDatabaseAsync(BistQuantDbContext context, ILogger logger, bool isDevelopment = true)
+    public static async Task InitializeDatabaseAsync(BistQuantDbContext context, ILogger logger, bool isDevelopment = true, bool applyMigrations = true)
     {
-        logger.LogInformation("Applying pending database migrations...");
-        await context.Database.MigrateAsync();
-        logger.LogInformation("Database migrations applied successfully.");
+        if (applyMigrations)
+        {
+            logger.LogInformation("Applying pending database migrations...");
+            await context.Database.MigrateAsync();
+        }
+        else if ((await context.Database.GetPendingMigrationsAsync()).Any())
+        {
+            throw new InvalidOperationException("Pending database migrations. Run the migration job before starting runtime services.");
+        }
 
         if (isDevelopment)
         {

@@ -31,6 +31,24 @@ public class BistBulletinBackfillTests
     }
 
     [Fact]
+    public async Task Coverage_CountsOnlyRequestedRange_AndDoesNotHideMissingSession()
+    {
+        using var context = CreateDbContext();
+        context.Symbols.Add(new Symbol { Id = 1, Ticker = "ASELS", Name = "Aselsan", MarketId = 1, IsActive = true });
+        foreach (var date in new[] { new DateTime(2026, 1, 1), new DateTime(2026, 2, 2), new DateTime(2026, 2, 3), new DateTime(2026, 2, 5) })
+            context.PriceBars.Add(new PriceBar { SymbolId = 1, Timeframe = Timeframe.Daily, Timestamp = date, Open = 1, High = 1, Low = 1, Close = 1 });
+        await context.SaveChangesAsync();
+        var calendar = new Mock<IMarketSessionCalendar>();
+        calendar.Setup(c => c.IsTradingDay(It.IsAny<DateOnly>())).Returns(true);
+        var detector = new MarketDataGapDetector(context, calendar.Object, NullLogger<MarketDataGapDetector>.Instance);
+        var result = await detector.GetUniverseCoverageAsync(new DateOnly(2026, 2, 2), new DateOnly(2026, 2, 4));
+        var symbol = Assert.Single(result.SymbolCoverages);
+        Assert.Equal(4, symbol.DailyBarCount);
+        Assert.Equal(1, symbol.MissingSessions);
+        Assert.Equal(66.67m, symbol.CoveragePercent);
+    }
+
+    [Fact]
     public async Task StartBackfillAsync_InvalidDateRange_ThrowsArgumentException()
     {
         using var context = CreateDbContext();
@@ -77,7 +95,7 @@ public class BistBulletinBackfillTests
         var startDate = new DateOnly(2026, 2, 2); // Monday
         var endDate = new DateOnly(2026, 2, 6);   // Friday (5 trading days)
 
-        var job = await service.StartBackfillAsync(startDate, endDate, forceRevisionCheck: false);
+        var job = await service.StartBackfillAsync(startDate, endDate, forceRevisionCheck: true);
 
         Assert.NotNull(job);
         Assert.True(job.Id > 0);
@@ -89,6 +107,7 @@ public class BistBulletinBackfillTests
         var dbJob = await context.BackfillJobs.FindAsync(job.Id);
         Assert.NotNull(dbJob);
         Assert.Equal(5, dbJob.SessionsTotal);
+        Assert.True(dbJob.ForceRevisionCheck);
     }
 
     [Fact]
@@ -128,7 +147,7 @@ public class BistBulletinBackfillTests
         var resumed = await service.ResumeBackfillAsync(job.Id);
         Assert.True(resumed);
         updatedJob = await context.BackfillJobs.FindAsync(job.Id);
-        Assert.Equal(BackfillJobStatus.Running, updatedJob!.Status);
+        Assert.Equal(BackfillJobStatus.Pending, updatedJob!.Status);
 
         // Cancel
         var cancelled = await service.CancelBackfillAsync(job.Id);

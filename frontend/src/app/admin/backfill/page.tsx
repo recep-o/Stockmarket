@@ -47,13 +47,14 @@ export default function AdminBackfillPage() {
   const [selectedSymbol, setSelectedSymbol] = useState<SymbolCoverageDto | null>(null);
   const [symbolGaps, setSymbolGaps] = useState<SymbolGapsDto | null>(null);
   const [loadingGaps, setLoadingGaps] = useState(false);
+  const [gapError, setGapError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
       setError(null);
       const [jobsData, covData] = await Promise.all([
-        BackfillApi.getBackfillJobs().catch(() => []),
-        BackfillApi.getUniverseCoverage().catch(() => null)
+        BackfillApi.getBackfillJobs(),
+        BackfillApi.getUniverseCoverage()
       ]);
       setJobs(jobsData);
       setCoverage(covData);
@@ -70,7 +71,7 @@ export default function AdminBackfillPage() {
       // Auto-poll running jobs every 5 seconds
       BackfillApi.getBackfillJobs()
         .then((j) => setJobs(j))
-        .catch(() => {});
+        .catch(() => setError("Görev durumu yenilenemedi. Yeniden deneyin."));
     }, 5000);
     return () => clearInterval(timer);
   }, [loadData]);
@@ -129,11 +130,13 @@ export default function AdminBackfillPage() {
   const inspectSymbolGaps = async (symbol: SymbolCoverageDto) => {
     setSelectedSymbol(symbol);
     setLoadingGaps(true);
+    setGapError(null);
+    setSymbolGaps(null);
     try {
       const gapsData = await BackfillApi.getSymbolGaps(symbol.ticker);
       setSymbolGaps(gapsData);
     } catch {
-      setSymbolGaps({ ticker: symbol.ticker, totalGaps: 0, gaps: [] });
+      setGapError("Veri boşlukları alınamadı. Yeniden deneyin.");
     } finally {
       setLoadingGaps(false);
     }
@@ -553,6 +556,8 @@ export default function AdminBackfillPage() {
             <div className="p-4 overflow-y-auto space-y-3 flex-1">
               {loadingGaps ? (
                 <LoadingSkeleton rows={4} />
+              ) : gapError ? (
+                <p role="alert" className="text-rose-400 text-sm">{gapError}</p>
               ) : symbolGaps && symbolGaps.gaps.length > 0 ? (
                 <div className="space-y-2">
                   <div className="text-xs text-slate-400 font-semibold mb-2">

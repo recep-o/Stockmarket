@@ -12,7 +12,7 @@ import {
   LogOut,
   LogIn
 } from "lucide-react";
-import { AlertsApi, PaperTradingApi, AuthApi, getAuthToken, isMockEnabled, MOCK_NOTIFICATIONS } from "@/lib/api";
+import { AlertsApi, PaperTradingApi, AuthApi, hasBrowserSession, isMockEnabled, MOCK_NOTIFICATIONS } from "@/lib/api";
 import { NotificationDto, PaperPortfolioDto, UserProfileDto } from "@/types";
 
 export const Navbar: React.FC = () => {
@@ -50,7 +50,7 @@ export const Navbar: React.FC = () => {
 
   useEffect(() => {
     let isMounted = true;
-    const token = getAuthToken();
+    const token = hasBrowserSession();
 
     async function loadData() {
       if (token) {
@@ -103,8 +103,9 @@ export const Navbar: React.FC = () => {
     } catch { setNotificationError("Bildirimler kaydedilemedi. Yeniden deneyin."); }
   };
 
-  const handleLogout = () => {
-    AuthApi.logout();
+  const handleLogout = async () => {
+    try { await AuthApi.logout(); }
+    catch { setNotificationError("Çıkış yapılamadı. Yeniden deneyin."); setShowNotifications(true); }
   };
 
   const portfolioDisplayValue = portfolio?.portfolioValue;

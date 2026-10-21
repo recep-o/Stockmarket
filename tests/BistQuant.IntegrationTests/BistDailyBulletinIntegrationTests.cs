@@ -85,6 +85,47 @@ public class BistDailyBulletinIntegrationTests
     }
 
     [Fact]
+    public async Task CorporateAction_EqualPreviousCloseStillRequiresReview_AndReconcileIsIdempotent()
+    {
+        var (context, provider, _, actions) = CreateTestEnvironment();
+        var date = new DateOnly(2026, 9, 7);
+        using (var first = new MemoryStream(Encoding.UTF8.GetBytes(CreateSyntheticBulletinCsv(date, 300, 300, 60, 60))))
+            await provider.ImportBulletinStreamAsync(date, "before.csv", first);
+        var eventDate = date.AddDays(1);
+        var csv = CreateSyntheticBulletinCsv(eventDate, 300, 300, 60, 60).Replace(";0;;0;300.0;", ";0;03;0;300.0;");
+        using (var second = new MemoryStream(Encoding.UTF8.GetBytes(csv)))
+            await provider.ImportBulletinStreamAsync(eventDate, "event.csv", second);
+        var warning = Assert.Single(await context.IndicatorContinuityWarnings.ToListAsync());
+        Assert.False(warning.IsAcknowledged);
+        Assert.Equal(warning.PreviousCloseReported, warning.PreviousRawCloseInDb);
+        await actions.ReconcileStoredEventsAsync();
+        await actions.ReconcileStoredEventsAsync();
+        Assert.Single(await context.IndicatorContinuityWarnings.ToListAsync());
+        Assert.All(await context.PriceBars.ToListAsync(), b => Assert.Equal(b.Close, b.AdjustedClose));
+    }
+
+    [Fact]
+    public async Task HistoricalImport_DoesNotRegressCurrentUniverseOrSymbolMetadata()
+    {
+        var (context, provider, _, _) = CreateTestEnvironment();
+        var latest = new DateOnly(2026, 9, 8);
+        using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(CreateSyntheticBulletinCsv(latest, 300, 310, 60, 62))))
+            Assert.Equal(MarketDataImportStatus.Success, (await provider.ImportBulletinStreamAsync(latest, "latest.csv", stream)).Status);
+        var historic = latest.AddDays(-1);
+        var csv = CreateSyntheticBulletinCsv(historic, 300, 310, 60, 62)
+            .Replace("THYAO", "OLDCO").Replace("ASELSAN ELEKTRONIK", "OLD COMPANY NAME");
+        using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv)))
+            Assert.Equal(MarketDataImportStatus.Success, (await provider.ImportBulletinStreamAsync(historic, "historic.csv", stream)).Status);
+        context.ChangeTracker.Clear();
+        var asels = await context.Symbols.SingleAsync(s => s.Ticker == "ASELS");
+        Assert.Equal(latest, asels.LastSeenInBulletinDate);
+        Assert.Equal("ASELSAN ELEKTRONIK", asels.Name);
+        Assert.True(asels.IsActive);
+        Assert.False((await context.Symbols.SingleAsync(s => s.Ticker == "OLDCO")).IsActive);
+        Assert.True((await context.Symbols.SingleAsync(s => s.Ticker == "THYAO")).IsActive);
+    }
+
+    [Fact]
     public async Task IngestBulletin_CreatesAudit_PopulatesSymbols_InsertsPriceBarsAndStats()
     {
         var (context, provider, _, _) = CreateTestEnvironment();

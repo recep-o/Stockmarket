@@ -72,7 +72,16 @@ public class PaperTradingService : IPaperTradingService
             };
 
             _context.PaperPortfolios.Add(portfolio);
-            await _context.SaveChangesAsync(cancellationToken);
+            try { await _context.SaveChangesAsync(cancellationToken); }
+            catch (DbUpdateException)
+            {
+                // The unique owner/kind key arbitrates concurrent first requests.
+                _context.PaperPortfolios.Remove(portfolio); // Added -> Detached
+                var winner = await _context.PaperPortfolios.Include(p => p.Positions).ThenInclude(p => p.Symbol)
+                    .FirstOrDefaultAsync(p => p.UserId == userId && p.IsForwardTest == portfolio.IsForwardTest, cancellationToken);
+                if (winner == null) throw;
+                portfolio = winner;
+            }
         }
 
         // Calculate real-time portfolio market value
@@ -818,7 +827,16 @@ public class PaperTradingService : IPaperTradingService
             };
 
             _context.PaperPortfolios.Add(portfolio);
-            await _context.SaveChangesAsync(cancellationToken);
+            try { await _context.SaveChangesAsync(cancellationToken); }
+            catch (DbUpdateException)
+            {
+                // The unique owner/kind key arbitrates concurrent first requests.
+                _context.PaperPortfolios.Remove(portfolio); // Added -> Detached
+                var winner = await _context.PaperPortfolios.Include(p => p.Positions).ThenInclude(p => p.Symbol)
+                    .FirstOrDefaultAsync(p => p.UserId == userId && p.IsForwardTest == portfolio.IsForwardTest, cancellationToken);
+                if (winner == null) throw;
+                portfolio = winner;
+            }
         }
 
         decimal positionsValue = 0;

@@ -45,60 +45,28 @@ export const isMockEnabled = (): boolean => {
   return process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_USE_MOCK_DATA === "true";
 };
 
-// Authentication Token Management
-const TOKEN_STORAGE_KEY = "bistquant_auth_token";
+// This marker is only a UI hint. Authentication lives in an HttpOnly API cookie.
+const SESSION_STORAGE_KEY = "bistquant_session_present";
 
-export const getAuthToken = (): string | null => {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(TOKEN_STORAGE_KEY);
+export const hasBrowserSession = (): boolean => {
+  if (typeof window === "undefined") return false;
+  localStorage.removeItem("bistquant_auth_token"); // Remove legacy bearer tokens on upgrade.
+  return localStorage.getItem(SESSION_STORAGE_KEY) === "1";
 };
 
-export const setAuthToken = (token: string): void => {
+const markBrowserSession = (): void => {
   if (typeof window === "undefined") return;
-  localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  localStorage.removeItem("bistquant_auth_token");
+  localStorage.setItem(SESSION_STORAGE_KEY, "1");
   window.dispatchEvent(new Event("auth-changed"));
 };
 
-export const clearAuthToken = (): void => {
+const clearBrowserSession = (): void => {
   if (typeof window === "undefined") return;
-  localStorage.removeItem(TOKEN_STORAGE_KEY);
+  localStorage.removeItem("bistquant_auth_token");
+  localStorage.removeItem(SESSION_STORAGE_KEY);
   window.dispatchEvent(new Event("auth-changed"));
 };
-
-/**
- * Ensures a valid JWT token exists. If none is found, attempts to authenticate
- * using default demo credentials ONLY IF NEXT_PUBLIC_DEMO_MODE === "true".
- */
-export async function ensureAuthToken(): Promise<string | null> {
-  const existing = getAuthToken();
-  if (existing) return existing;
-
-  if (process.env.NODE_ENV !== "development" || process.env.NEXT_PUBLIC_DEMO_MODE !== "true") {
-    return null;
-  }
-
-  try {
-    const baseUrl = getApiBaseUrl();
-    const res = await fetch(`${baseUrl}/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "demo@bistquant.com", password: "Demo1234!" }),
-      signal: AbortSignal.timeout(5000)
-    });
-
-    if (res.ok) {
-      const json = await res.json();
-      const token = json.data?.token || json.token;
-      if (token) {
-        setAuthToken(token);
-        return token;
-      }
-    }
-  } catch {
-    // Non-fatal; continue unauthenticated
-  }
-  return null;
-}
 
 export interface ApiRequestOptions extends RequestInit {
   timeoutMs?: number;
@@ -107,7 +75,7 @@ export interface ApiRequestOptions extends RequestInit {
 
 /**
  * Robust, typed HTTP client for ASP.NET Core REST API
- * Handles 10s timeouts, bearer auth headers, and standard ApiResponse<T> parsing.
+ * Handles 10s timeouts, HttpOnly cookie authentication, and standard ApiResponse<T> parsing.
  */
 export async function fetchApi<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
   const baseUrl = getApiBaseUrl();
@@ -116,18 +84,9 @@ export async function fetchApi<T>(endpoint: string, options: ApiRequestOptions =
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    "X-Bist-Browser": "1",
     ...(options.headers as Record<string, string>),
   };
-
-  if (!options.skipAuth) {
-    let token = getAuthToken();
-    if (!token && typeof window !== "undefined") {
-      token = await ensureAuthToken();
-    }
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-  }
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -136,12 +95,13 @@ export async function fetchApi<T>(endpoint: string, options: ApiRequestOptions =
     const res = await fetch(url, {
       ...options,
       headers,
+      credentials: "include",
       signal: options.signal || controller.signal,
     });
 
     if (!res.ok) {
       if (res.status === 401 && !options.skipAuth) {
-        clearAuthToken();
+        clearBrowserSession();
         if (typeof window !== "undefined") window.dispatchEvent(new Event("auth-expired"));
       }
       let errorDetail = res.statusText;
@@ -311,9 +271,7 @@ export const AuthApi = {
       body: JSON.stringify(req),
       skipAuth: true
     });
-    if (res?.token) {
-      setAuthToken(res.token);
-    }
+    markBrowserSession();
     return res;
   },
 
@@ -323,9 +281,7 @@ export const AuthApi = {
       body: JSON.stringify(req),
       skipAuth: true
     });
-    if (res?.token) {
-      setAuthToken(res.token);
-    }
+    markBrowserSession();
     return res;
   },
 
@@ -333,8 +289,9 @@ export const AuthApi = {
     return fetchApi<UserProfileDto>("/auth/me");
   },
 
-  logout: (): void => {
-    clearAuthToken();
+  logout: async (): Promise<void> => {
+    await fetchApi<boolean>("/auth/logout", { method: "POST" });
+    clearBrowserSession();
     if (typeof window !== "undefined") {
       window.location.href = "/login";
     }

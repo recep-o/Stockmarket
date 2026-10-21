@@ -38,6 +38,8 @@ public class BistQuantDbContext : DbContext, IApplicationDbContext
     public DbSet<BackfillJob> BackfillJobs => Set<BackfillJob>();
     public DbSet<ForwardTestDailyReport> ForwardTestDailyReports => Set<ForwardTestDailyReport>();
 
+    public DbSet<ExecutionLease> ExecutionLeases => Set<ExecutionLease>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         base.ConfigureConventions(configurationBuilder);
@@ -48,6 +50,14 @@ public class BistQuantDbContext : DbContext, IApplicationDbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<ExecutionLease>(b =>
+        {
+            b.HasKey(x => x.Name);
+            b.Property(x => x.Name).HasMaxLength(160);
+            b.Property(x => x.Owner).HasMaxLength(32);
+        });
+        modelBuilder.Entity<BackfillJob>().Property(x => x.Status).IsConcurrencyToken();
+        modelBuilder.Entity<PaperPortfolio>().HasIndex(x => new { x.UserId, x.IsForwardTest }).IsUnique();
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(BistQuantDbContext).Assembly);
         if (Database.IsSqlServer())
         {

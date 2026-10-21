@@ -921,6 +921,10 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
                     await _context.SaveChangesAsync(cancellationToken);
                 }
                 var defaultMarketId = market.Id;
+                var latestImportedSession = await _context.MarketDataImports
+                    .Where(i => i.IsCurrent && i.Status == MarketDataImportStatus.Success)
+                    .Select(i => (DateOnly?)i.SessionDate).MaxAsync(cancellationToken);
+                var updatesCurrentUniverse = !latestImportedSession.HasValue || sessionDate.Value >= latestImportedSession.Value;
 
                 foreach (var record in parseResult.Records)
                 {
@@ -933,7 +937,7 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
                             Name = string.IsNullOrWhiteSpace(record.InstrumentName) ? record.Ticker : record.InstrumentName,
                             Sector = record.MarketSegment ?? "BIST",
                             Industry = "Equity",
-                            IsActive = true,
+                            IsActive = updatesCurrentUniverse,
                             LastSeenInBulletinDate = sessionDate.Value
                         };
                         newSymbols.Add(symbol);
@@ -941,12 +945,22 @@ public class BistDailyBulletinMarketDataProvider : IBistDailyBulletinMarketDataP
                     }
                     else
                     {
-                        if (!string.IsNullOrWhiteSpace(record.InstrumentName) && symbol.Name != record.InstrumentName)
+                        if (!symbol.LastSeenInBulletinDate.HasValue || sessionDate.Value >= symbol.LastSeenInBulletinDate.Value)
                         {
-                            symbol.Name = record.InstrumentName;
+                            if (!string.IsNullOrWhiteSpace(record.InstrumentName)) symbol.Name = record.InstrumentName;
+                            symbol.LastSeenInBulletinDate = sessionDate.Value;
                         }
-                        symbol.LastSeenInBulletinDate = sessionDate.Value;
+                        if (updatesCurrentUniverse) symbol.IsActive = true;
                     }
+                }
+
+                if (updatesCurrentUniverse)
+                {
+                    // Current membership follows the latest complete bulletin, including suspended rows.
+                    // Historical-only instruments remain available for historical research.
+                    var listed = parseResult.Records.Select(r => r.Ticker).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    foreach (var symbol in allSymbols.Where(s => s.MarketId == defaultMarketId && s.LastSeenInBulletinDate.HasValue))
+                        if (!listed.Contains(symbol.Ticker)) symbol.IsActive = false;
                 }
 
                 if (newSymbols.Count > 0)

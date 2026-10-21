@@ -137,28 +137,27 @@ public class MarketDataGapDetector : IMarketDataGapDetector
             .Select(w => w.SymbolId)
             .ToHashSetAsync(cancellationToken);
 
+        if (startDate.HasValue && endDate.HasValue && startDate > endDate)
+            throw new ArgumentException("Start date must not exceed end date.");
+        var rangeStart = startDate?.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc) ?? DateTime.MinValue;
+        var rangeEnd = (endDate ?? latestBulletin)?.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Utc) ?? DateTime.MaxValue;
+        var barSummaries = await _context.PriceBars.AsNoTracking().Where(p => p.Timeframe == Timeframe.Daily)
+            .GroupBy(p => p.SymbolId).Select(g => new
+            {
+                SymbolId = g.Key, Total = g.Count(), First = g.Min(p => p.Timestamp), Last = g.Max(p => p.Timestamp),
+                InRange = g.Count(p => p.Timestamp >= rangeStart && p.Timestamp <= rangeEnd)
+            }).ToDictionaryAsync(x => x.SymbolId, cancellationToken);
         var symbolCoverages = new List<SymbolCoverageDto>();
 
         foreach (var sym in symbols)
         {
-            var barsQuery = _context.PriceBars
-                .AsNoTracking()
-                .Where(p => p.SymbolId == sym.Id && p.Timeframe == Timeframe.Daily);
-
-            var barCount = await barsQuery.CountAsync(cancellationToken);
-            DateOnly? firstBar = null;
-            DateOnly? lastBar = null;
-
-            if (barCount > 0)
-            {
-                var minDate = await barsQuery.MinAsync(p => p.Timestamp, cancellationToken);
-                var maxDate = await barsQuery.MaxAsync(p => p.Timestamp, cancellationToken);
-                firstBar = DateOnly.FromDateTime(minDate);
-                lastBar = DateOnly.FromDateTime(maxDate);
-            }
-
+            barSummaries.TryGetValue(sym.Id, out var summary);
+            var barCount = summary?.Total ?? 0;
+            var coveredSessions = summary?.InRange ?? 0;
+            DateOnly? firstBar = summary == null ? null : DateOnly.FromDateTime(summary.First);
+            DateOnly? lastBar = summary == null ? null : DateOnly.FromDateTime(summary.Last);
             var effectiveStart = startDate ?? firstBar;
-            var effectiveEnd = endDate ?? lastBar ?? latestBulletin;
+            var effectiveEnd = endDate ?? latestBulletin ?? lastBar;
 
             int expectedSessions = 0;
             if (effectiveStart.HasValue && effectiveEnd.HasValue && effectiveStart.Value <= effectiveEnd.Value)
@@ -172,9 +171,9 @@ public class MarketDataGapDetector : IMarketDataGapDetector
                 }
             }
 
-            int missingSessions = Math.Max(0, expectedSessions - barCount);
+            int missingSessions = Math.Max(0, expectedSessions - coveredSessions);
             decimal coveragePercent = expectedSessions > 0
-                ? Math.Round(Math.Min(100m, (decimal)barCount / expectedSessions * 100m), 2)
+                ? Math.Round(Math.Min(100m, (decimal)coveredSessions / expectedSessions * 100m), 2)
                 : (barCount > 0 ? 100m : 0m);
 
             bool ema200Ready = barCount >= 220; // Stabilized EMA200 threshold

@@ -4,6 +4,8 @@ using BistQuant.Application.DTOs.Auth;
 using BistQuant.Application.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using BistQuant.Infrastructure.Persistence;
 
 namespace BistQuant.API.Controllers;
 
@@ -24,7 +26,7 @@ public class AuthController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var result = await _authService.RegisterAsync(request, cancellationToken);
-        return Ok(ApiResponse<AuthResponseDto>.Ok(result, "User registered successfully."));
+        return Ok(ApiResponse<AuthResponseDto>.Ok(BrowserSession(result), "User registered successfully."));
     }
 
     [HttpPost("login")]
@@ -33,7 +35,33 @@ public class AuthController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var result = await _authService.LoginAsync(request, cancellationToken);
-        return Ok(ApiResponse<AuthResponseDto>.Ok(result, "Login successful."));
+        return Ok(ApiResponse<AuthResponseDto>.Ok(BrowserSession(result), "Login successful."));
+    }
+
+    private AuthResponseDto BrowserSession(AuthResponseDto result)
+    {
+        if (Request.Headers["X-Bist-Browser"] != "1") return result;
+        var environment = HttpContext.RequestServices.GetRequiredService<IHostEnvironment>();
+        Response.Cookies.Append("bistquant_session", result.Token, new CookieOptions
+        {
+            HttpOnly = true, Secure = !environment.IsDevelopment(), SameSite = SameSiteMode.Strict,
+            Path = "/api", Expires = result.ExpiresAt
+        });
+        Response.Headers.CacheControl = "no-store";
+        return result with { Token = string.Empty };
+    }
+
+    [Authorize]
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
+    {
+        var id = long.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var db = HttpContext.RequestServices.GetRequiredService<BistQuantDbContext>();
+        // Explicit logout invalidates all previously issued sessions, including copied bearer tokens.
+        await db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(s => s
+            .SetProperty(u => u.TokenVersion, u => u.TokenVersion + 1), cancellationToken);
+        Response.Cookies.Delete("bistquant_session", new CookieOptions { Path = "/api", HttpOnly = true, SameSite = SameSiteMode.Strict });
+        return Ok(ApiResponse<bool>.Ok(true));
     }
 
     [Authorize]

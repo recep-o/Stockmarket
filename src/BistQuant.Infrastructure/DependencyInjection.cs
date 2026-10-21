@@ -77,7 +77,9 @@ public static class DependencyInjection
         // Register active IMarketDataProvider as the official BIST Daily Bulletin provider
         services.AddScoped<Application.Interfaces.IMarketDataProvider>(sp => sp.GetRequiredService<IBistDailyBulletinMarketDataProvider>());
         services.AddScoped<Providers.MarketData.MockMarketDataProvider>();
-        services.AddScoped<IBistBulletinBackfillService, Services.MarketData.BistBulletinBackfillService>();
+        services.AddScoped<Services.MarketData.BistBulletinBackfillService>();
+        services.AddScoped<IBistBulletinBackfillService>(sp => sp.GetRequiredService<Services.MarketData.BistBulletinBackfillService>());
+        services.AddSingleton<Services.Coordination.DatabaseLeaseProvider>();
         services.AddScoped<Providers.MarketData.ICsvMarketDataService, Providers.MarketData.CsvMarketDataService>();
 
         // Notification Providers

@@ -6,9 +6,12 @@ using BistQuant.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Serilog;
+using Microsoft.EntityFrameworkCore;
 
 var bootstrapAdmin = args.Contains("--bootstrap-admin", StringComparer.Ordinal);
-var builder = WebApplication.CreateBuilder(args.Where(a => a != "--bootstrap-admin").ToArray());
+var migrateOnly = args.Contains("--migrate-only", StringComparer.Ordinal);
+var reconcileData = args.Contains("--reconcile-market-data", StringComparer.Ordinal);
+var builder = WebApplication.CreateBuilder(args.Where(a => a != "--bootstrap-admin" && a != "--migrate-only" && a != "--reconcile-market-data").ToArray());
 
 // Configure Serilog structured logging
 Log.Logger = new LoggerConfiguration()
@@ -30,6 +33,7 @@ builder.Services.AddControllers()
 // Add Application & Infrastructure layers
 builder.Services.AddApplicationServices();
 builder.Services.AddInfrastructureServices(builder.Configuration);
+if (!bootstrapAdmin && !migrateOnly && !reconcileData) builder.Services.AddHostedService<BistQuant.Infrastructure.Services.MarketData.BackfillDispatcher>();
 
 // Add Health Checks
 builder.Services.AddHealthChecks()
@@ -91,6 +95,32 @@ builder.Services.AddAuthentication(options =>
 })
 .AddJwtBearer(options =>
 {
+    options.Events = new Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            if (!context.Request.Headers.ContainsKey("Authorization") &&
+                context.Request.Cookies.TryGetValue("bistquant_session", out var token))
+            {
+                // Custom header + explicit CORS origins prevent cross-site cookie requests.
+                if (context.Request.Headers["X-Bist-Browser"] != "1") context.Fail("Browser request header required.");
+                else context.Token = token;
+            }
+            return Task.CompletedTask;
+        },
+        OnTokenValidated = async context =>
+        {
+            var principal = context.Principal!;
+            if (!long.TryParse(principal.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var id) ||
+                !int.TryParse(principal.FindFirst("ver")?.Value, out var version))
+            { context.Fail("Invalid session."); return; }
+            var db = context.HttpContext.RequestServices.GetRequiredService<BistQuantDbContext>();
+            var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, context.HttpContext.RequestAborted);
+            if (user == null || !user.IsActive || user.TokenVersion != version ||
+                user.Role != principal.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value)
+                context.Fail("Session revoked.");
+        }
+    };
     options.TokenValidationParameters = new Microsoft.IdentityModel.Tokens.TokenValidationParameters
     {
         ValidateIssuer = true,
@@ -136,7 +166,21 @@ using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<BistQuantDbContext>();
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-    await DatabaseInitializer.InitializeDatabaseAsync(dbContext, logger, app.Environment.IsDevelopment());
+    await DatabaseInitializer.InitializeDatabaseAsync(dbContext, logger, app.Environment.IsDevelopment() && !migrateOnly,
+        migrateOnly || builder.Configuration.GetValue("Database:ApplyMigrations", app.Environment.IsDevelopment()));
+    if (migrateOnly)
+    {
+        await RuntimeDatabaseAccount.ProvisionAsync(dbContext, builder.Configuration["Database:RuntimePassword"]);
+        Log.CloseAndFlush();
+        return;
+    }
+    if (reconcileData)
+    {
+        await MarketDataMaintenance.ReconcileAsync(dbContext,
+            scope.ServiceProvider.GetRequiredService<BistQuant.Application.Common.Interfaces.ICorporateActionAdjustmentService>());
+        Log.CloseAndFlush();
+        return;
+    }
     if (bootstrapAdmin)
     {
         await BistQuant.API.Extensions.AdminBootstrap.CreateAsync(scope.ServiceProvider, builder.Configuration);
