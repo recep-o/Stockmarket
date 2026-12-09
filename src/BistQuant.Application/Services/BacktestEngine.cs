@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BistQuant.Application.Common.Exceptions;
 using BistQuant.Application.Common.Interfaces;
 using BistQuant.Application.DTOs.Backtests;
 using BistQuant.Application.Services.Indicators;
@@ -74,7 +75,7 @@ public class BacktestEngine : IBacktestEngine
 
         if (request.StrategyId.HasValue && strategy == null) throw new ArgumentException("Strategy not found.");
         if (strategy?.UserId != null && strategy.UserId != userId)
-            throw new UnauthorizedAccessException("This strategy belongs to another user.");
+            throw new NotFoundException(nameof(Strategy), request.StrategyId ?? strategy.Id);
         if (strategy == null)
         {
             strategy = new Strategy
