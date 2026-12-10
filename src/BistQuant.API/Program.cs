@@ -41,7 +41,8 @@ builder.Services.AddHealthChecks()
     .AddCheck<BistQuant.API.Health.DatabaseHealthCheck>("database")
     .AddCheck<BistQuant.API.Health.RedisHealthCheck>("redis")
     .AddCheck<BistQuant.API.Health.MarketDataFreshnessHealthCheck>("market_data")
-    .AddCheck<BistQuant.API.Health.WorkerScanHealthCheck>("worker_scan");
+    .AddCheck<BistQuant.API.Health.WorkerScanHealthCheck>("worker_scan")
+    .AddCheck<BistQuant.API.Health.HolidayCalendarHealthCheck>("holiday_calendar");
 
 // Add CORS: No AllowAnyOrigin in production
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()

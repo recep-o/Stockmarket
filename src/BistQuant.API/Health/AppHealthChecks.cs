@@ -1,5 +1,6 @@
 using BistQuant.Application.Common.Interfaces;
 using BistQuant.Application.Interfaces;
+using BistQuant.Application.Services.MarketData;
 using BistQuant.Domain.Enums;
 using BistQuant.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +9,25 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace BistQuant.API.Health;
+
+/// <summary>Degraded when the BIST holiday calendar of the current year, or of the next year within 30 days, is missing.</summary>
+public class HolidayCalendarHealthCheck : IHealthCheck
+{
+    private readonly IHolidayCalendar _holidayCalendar;
+
+    public HolidayCalendarHealthCheck(IHolidayCalendar holidayCalendar)
+    {
+        _holidayCalendar = holidayCalendar;
+    }
+
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+    {
+        var missing = HolidayCalendarCoverage.GetMissingYears(_holidayCalendar, DateTime.UtcNow);
+        return Task.FromResult(missing.Count == 0
+            ? HealthCheckResult.Healthy("BIST holiday calendar is defined for the current period.")
+            : HealthCheckResult.Degraded(HolidayCalendarCoverage.Describe(missing)));
+    }
+}
 
 public class DatabaseHealthCheck : IHealthCheck
 {

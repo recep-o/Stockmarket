@@ -272,4 +272,72 @@ public class BistSessionCalendarTests
 
         Assert.Equal(new DateTime(2026, 9, 8, 18, 0, 0, DateTimeKind.Utc), cutoffUtc);
     }
+
+    [Fact]
+    public void Bist2027Calendar_ClosedWeekdaysAndHalfDays_Recognized()
+    {
+        var holidays = new ConfigurableHolidayCalendar();
+        var calendar = new BistMarketSessionCalendar(null, holidays);
+
+        var closedDates = new[]
+        {
+            new DateOnly(2027, 1, 1),   // Yılbaşı
+            new DateOnly(2027, 3, 9),   // Ramazan Bayramı 1. Gün
+            new DateOnly(2027, 3, 10),  // Ramazan Bayramı 2. Gün
+            new DateOnly(2027, 3, 11),  // Ramazan Bayramı 3. Gün
+            new DateOnly(2027, 4, 23),  // Ulusal Egemenlik ve Çocuk Bayramı
+            new DateOnly(2027, 5, 17),  // Kurban Bayramı 2. Gün
+            new DateOnly(2027, 5, 18),  // Kurban Bayramı 3. Gün
+            new DateOnly(2027, 5, 19),  // Kurban Bayramı 4. Gün / 19 Mayıs
+            new DateOnly(2027, 7, 15),  // 15 Temmuz
+            new DateOnly(2027, 8, 30),  // Zafer Bayramı
+            new DateOnly(2027, 10, 29)  // Cumhuriyet Bayramı
+        };
+
+        foreach (var date in closedDates)
+        {
+            Assert.True(holidays.IsHoliday(date), $"{date} must be recognized as holiday.");
+            Assert.False(calendar.IsTradingDay(date), $"{date} must not be a trading day.");
+        }
+
+        Assert.True(holidays.IsHalfDay(new DateOnly(2027, 3, 8)));
+        Assert.True(holidays.IsHalfDay(new DateOnly(2027, 10, 28)));
+        Assert.True(calendar.IsTradingDay(new DateOnly(2027, 3, 12)));
+        Assert.False(holidays.IsHalfDay(new DateOnly(2027, 3, 12)));
+    }
+
+    [Fact]
+    public void HolidayCalendar_CoveredYears_BuiltInAndConfigured()
+    {
+        Assert.True(new ConfigurableHolidayCalendar().HasCalendarForYear(2026));
+        Assert.True(new ConfigurableHolidayCalendar().HasCalendarForYear(2027));
+        Assert.False(new ConfigurableHolidayCalendar().HasCalendarForYear(2028));
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["BistSession:Holidays:0"] = "2028-01-01",
+            ["BistSession:CalendarYears:0"] = "2028"
+        }).Build();
+        var configured = new ConfigurableHolidayCalendar(config);
+        Assert.True(configured.HasCalendarForYear(2028));
+        Assert.True(configured.IsHoliday(new DateOnly(2028, 1, 1)));
+    }
+
+    [Fact]
+    public void HolidayCalendarCoverage_ReportsCurrentAndUpcomingMissingYears()
+    {
+        var holidays = new ConfigurableHolidayCalendar();
+
+        // Mid-2027: current year covered, 2028 still far away.
+        Assert.Empty(HolidayCalendarCoverage.GetMissingYears(holidays, new DateTime(2027, 6, 1, 9, 0, 0, DateTimeKind.Utc)));
+
+        // Within 30 days of 2028 without a 2028 calendar.
+        Assert.Equal(new[] { 2028 }, HolidayCalendarCoverage.GetMissingYears(holidays, new DateTime(2027, 12, 10, 9, 0, 0, DateTimeKind.Utc)));
+
+        // 31 Dec 22:00 UTC is already 1 Jan 2028 in Istanbul.
+        Assert.Equal(new[] { 2028 }, HolidayCalendarCoverage.GetMissingYears(holidays, new DateTime(2027, 12, 31, 22, 0, 0, DateTimeKind.Utc)));
+
+        // No calendar at all for the running year.
+        Assert.Contains(2029, HolidayCalendarCoverage.GetMissingYears(holidays, new DateTime(2029, 4, 1, 9, 0, 0, DateTimeKind.Utc)));
+    }
 }

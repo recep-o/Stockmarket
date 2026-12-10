@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using BistQuant.Application.Common.Interfaces;
 using BistQuant.Application.Services;
+using BistQuant.Application.Services.MarketData;
 using BistQuant.Domain.Entities;
 using BistQuant.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -12,24 +13,29 @@ public class Worker : BackgroundService
     private readonly IServiceProvider _serviceProvider;
     private readonly IMarketScanScheduler _scheduler;
     private readonly IMarketSessionCalendar _sessionCalendar;
+    private readonly IHolidayCalendar _holidayCalendar;
     private readonly ILogger<Worker> _logger;
     private readonly ConcurrentDictionary<Timeframe, DateTime> _lastCompletedMap = new();
+    private DateOnly? _lastCalendarWarningDate;
 
     public Worker(
         IServiceProvider serviceProvider,
         IMarketScanScheduler scheduler,
         IMarketSessionCalendar sessionCalendar,
+        IHolidayCalendar holidayCalendar,
         ILogger<Worker> logger)
     {
         _serviceProvider = serviceProvider;
         _scheduler = scheduler;
         _sessionCalendar = sessionCalendar;
+        _holidayCalendar = holidayCalendar;
         _logger = logger;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("BIST Quant Scanner Background Worker started at: {Time}", DateTimeOffset.Now);
+        WarnIfHolidayCalendarMissing();
 
         // Pre-populate last completed map from database to prevent duplicate startup runs
         try
@@ -65,6 +71,7 @@ public class Worker : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken))
         {
+            WarnIfHolidayCalendarMissing();
             try
             {
                 var nowUtc = DateTime.UtcNow;
@@ -226,5 +233,17 @@ public class Worker : BackgroundService
             await context.SaveChangesAsync(stoppingToken);
             _logger.LogError(ex, "Failed background market scan for timeframe {Timeframe}.", timeframe);
         }
+    }
+
+    private void WarnIfHolidayCalendarMissing()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        if (_lastCalendarWarningDate == today) return;
+
+        var missing = HolidayCalendarCoverage.GetMissingYears(_holidayCalendar, DateTime.UtcNow);
+        if (missing.Count == 0) return;
+
+        _lastCalendarWarningDate = today;
+        _logger.LogWarning("{Message}", HolidayCalendarCoverage.Describe(missing));
     }
 }
