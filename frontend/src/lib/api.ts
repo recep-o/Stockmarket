@@ -26,7 +26,9 @@ import {
   UniverseCoverageSummaryDto,
   SymbolGapsDto,
   ForwardTestPerformanceDto,
-  UserProfileDto
+  UserProfileDto,
+  ScanRunStatsDto,
+  MarketDataAvailabilityDto
 } from "@/types";
 
 // Base API configuration: Supports relative /api behind Nginx, or env override
@@ -144,6 +146,10 @@ export const MarketDataApi = {
     return fetchApi<SymbolDto>(`/symbols/${symbol}`);
   },
 
+  getAvailability: async (symbol: string, timeframe: string = "Daily"): Promise<MarketDataAvailabilityDto> => {
+    return fetchApi<MarketDataAvailabilityDto>(`/market-data/${encodeURIComponent(symbol)}/availability?timeframe=${timeframe}`);
+  },
+
   getCandles: async (symbol: string, timeframe: string = "Daily", start?: string, end?: string): Promise<CandleBarDto[]> => {
     let q = `/market-data/${symbol}/history?timeframe=${timeframe}&includeIndicators=true`;
     if (start) q += `&start=${encodeURIComponent(start)}`;
@@ -169,6 +175,10 @@ export const MarketDataApi = {
 };
 
 export const ScannerApi = {
+  getRunStats: async (timeframe: string = "Daily"): Promise<ScanRunStatsDto | null> => {
+    return fetchApi<ScanRunStatsDto | null>(`/scanner/run-stats?timeframe=${timeframe}`);
+  },
+
   getOverview: async (): Promise<ScannerOverviewDto> => {
     const data = await fetchApi<any>("/scanner/overview");
     return {
@@ -371,6 +381,8 @@ export const PaperTradingApi = {
     quantity: number;
     limitPrice?: number | null;
     clientOrderId?: string | null;
+    /** Price shown to the user; the server rejects the order if it no longer matches. */
+    expectedPrice?: number | null;
   }): Promise<PaperTradeDto> => {
     return fetchApi<PaperTradeDto>("/paper-portfolios/orders", {
       method: "POST",
@@ -381,7 +393,8 @@ export const PaperTradingApi = {
         type: order.type || order.orderType || "Market",
         quantity: order.quantity,
         limitPrice: order.limitPrice ?? null,
-        clientOrderId: order.clientOrderId ?? null
+        clientOrderId: order.clientOrderId ?? null,
+        expectedPrice: order.expectedPrice ?? null
       })
     });
   },

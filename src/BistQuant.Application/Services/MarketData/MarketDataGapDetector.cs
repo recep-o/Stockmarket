@@ -208,7 +208,11 @@ public class MarketDataGapDetector : IMarketDataGapDetector
             avgCoverage,
             totalMissing,
             withWarnings,
-            symbolCoverages
+            symbolCoverages,
+            startDate,
+            endDate ?? latestBulletin,
+            symbolCoverages.Count(s => s.Ema200Ready),
+            220
         );
     }
 }

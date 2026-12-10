@@ -147,7 +147,18 @@ public class BacktestEngine : IBacktestEngine
             }
 
             if (!symbolDataList.Any(d => d.Bars.Any(b => b.Timestamp >= run.StartDate && b.Timestamp <= run.EndDate)))
-                throw new InvalidOperationException("No usable price history in the requested backtest range.");
+            {
+                var symbolIds = symbolEntities.Select(s => s.Id).ToList();
+                var available = _context.PriceBars.AsNoTracking()
+                    .Where(p => symbolIds.Contains(p.SymbolId) && p.Timeframe == request.Timeframe);
+                var availableCount = await available.CountAsync(cancellationToken);
+                var availableDetail = availableCount == 0
+                    ? "no bars are stored for this selection"
+                    : $"{availableCount} bars stored between {await available.MinAsync(p => p.Timestamp, cancellationToken):yyyy-MM-dd} and {await available.MaxAsync(p => p.Timestamp, cancellationToken):yyyy-MM-dd}";
+                throw new InvalidOperationException(
+                    $"No usable price history in the requested backtest range {run.StartDate:yyyy-MM-dd} to {run.EndDate:yyyy-MM-dd}: " +
+                    $"{availableDetail}; at least 25 bars (including warm-up) are required.");
+            }
 
             var equityCurve = new List<EquityPointDto>
             {

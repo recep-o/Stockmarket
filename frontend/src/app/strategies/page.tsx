@@ -14,7 +14,36 @@ import {
 import Link from "next/link";
 import { LoadingSkeleton, ErrorBanner, EmptyState } from "@/components/ui/StateFeedback";
 import { StrategiesApi, isMockEnabled, MOCK_STRATEGIES } from "@/lib/api";
-import { StrategyDto } from "@/types";
+import { StrategyDto, StrategyRuleDto } from "@/types";
+
+const OPERATOR_LABELS: Record<string, string> = {
+  GreaterThan: ">",
+  LessThan: "<",
+  GreaterThanOrEqual: "≥",
+  LessThanOrEqual: "≤",
+  Equal: "=",
+  CrossAbove: "yukarı keser",
+  CrossBelow: "aşağı keser",
+  Between: "arasında"
+};
+
+function describeRule(rule: StrategyRuleDto): string {
+  const op = OPERATOR_LABELS[rule.operator] ?? rule.operator;
+  if (rule.operator === "Between") {
+    return `${rule.indicator} ${rule.value ?? "?"} ile ${rule.secondaryValue ?? "?"} ${op}`;
+  }
+  const target = rule.comparisonIndicator ?? (rule.value !== null && rule.value !== undefined ? String(Number(rule.value)) : "?");
+  return `${rule.indicator} ${op} ${target}`;
+}
+
+// Mirrors ScoringEngine on the server: total = trend + momentum + volume + structure, clamped to 0-100.
+const SHARED_SCORING_MODEL = [
+  { title: "Trend", max: 40, detail: "Fiyat > EMA20, EMA20 > EMA50, EMA50 > EMA200, SuperTrend AL, ADX ≥ 20" },
+  { title: "Momentum", max: 30, detail: "RSI 50-65 bandı, MACD > sinyal, genişleyen MACD histogramı, Stokastik AL" },
+  { title: "Hacim", max: 15, detail: "Hacim / 20 günlük ortalama oranı ve OBV" },
+  { title: "Fiyat yapısı", max: 15, detail: "Direnç kırılımı, daha yüksek tepe, daha yüksek dip" }
+];
+
 
 export default function StrategiesPage() {
   const [strategies, setStrategies] = useState<StrategyDto[]>([]);
@@ -212,72 +241,65 @@ export default function StrategiesPage() {
                 {selectedStrategy.description}
               </p>
 
-              {/* Rules Matrix */}
+              {/* Strategy-specific rules (used as entry triggers in scanner and backtest) */}
               <div className="mt-6">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">
-                  Değerlendirme Kuralları & Matematiksel Filtreler
+                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
+                  Bu Stratejinin Kuralları ({(selectedStrategy.rules ?? []).length})
                 </h3>
+                <p className="text-[11px] text-slate-500 mb-3">
+                  Backtest ve taramada giriş tetikleyicisidir: zorunlu kuralların tamamı sağlanmalı ve eşleşen kuralların
+                  ağırlık toplamı en az 20 olmalıdır. Kurallar günlük kapanışta değerlendirilir.
+                </p>
 
-                <div className="space-y-2.5">
-                  <div className="p-3 rounded-lg bg-[#0d121c] border border-slate-800 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-3">
-                      <span className="w-6 h-6 rounded-full bg-sky-500/20 text-sky-400 font-mono-num font-bold flex items-center justify-center text-xs">
-                        1
-                      </span>
-                      <div>
-                        <span className="font-bold text-white block">Trend Filtresi (EMA Stack & SuperTrend)</span>
-                        <span className="text-slate-400 text-[11px]">EMA 20 {'>'} EMA 50 VE EMA 50 {'>'} EMA 200 VE Fiyat {'>'} SuperTrend</span>
+                {(selectedStrategy.rules ?? []).length === 0 ? (
+                  <p className="text-xs text-slate-400 p-3 rounded-lg bg-[#0d121c] border border-slate-800">
+                    Bu strateji için tanımlı kural yok; yalnızca ortak puanlama modeli uygulanır.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {(selectedStrategy.rules ?? []).map((rule, idx) => (
+                      <div
+                        key={rule.id ?? idx}
+                        className="p-3 rounded-lg bg-[#0d121c] border border-slate-800 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="w-6 h-6 rounded-full bg-sky-500/20 text-sky-400 font-mono-num font-bold flex items-center justify-center text-xs shrink-0">
+                            {idx + 1}
+                          </span>
+                          <span className="font-mono-num text-white">{describeRule(rule)}</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {rule.isRequired && (
+                            <span className="text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded">Zorunlu</span>
+                          )}
+                          <span className="font-mono-num font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
+                            Ağırlık: {rule.weight}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                    <span className="font-mono-num font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
-                      Ağırlık: %40
-                    </span>
+                    ))}
                   </div>
+                )}
+              </div>
 
-                  <div className="p-3 rounded-lg bg-[#0d121c] border border-slate-800 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-3">
-                      <span className="w-6 h-6 rounded-full bg-purple-500/20 text-purple-400 font-mono-num font-bold flex items-center justify-center text-xs">
-                        2
-                      </span>
-                      <div>
-                        <span className="font-bold text-white block">Momentum & Wilder RSI Onayı</span>
-                        <span className="text-slate-400 text-[11px]">RSI(14) 50 ile 65 arasında VE MACD Histogram {'>'} 0</span>
+              {/* Shared scoring model (applies to every strategy) */}
+              <div className="mt-6">
+                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
+                  Ortak Puanlama Modeli (tüm stratejilerde aynı)
+                </h3>
+                <p className="text-[11px] text-slate-500 mb-3">
+                  Hisse skoru (0-100) ve sinyal sınıfı bu dört bileşenden hesaplanır; stratejiye göre değişmez.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {SHARED_SCORING_MODEL.map((part) => (
+                    <div key={part.title} className="p-3 rounded-lg bg-[#0d121c] border border-slate-800 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-white">{part.title}</span>
+                        <span className="font-mono-num font-bold text-slate-300">en fazla {part.max} puan</span>
                       </div>
+                      <span className="text-slate-400 text-[11px] block mt-1">{part.detail}</span>
                     </div>
-                    <span className="font-mono-num font-bold text-purple-400 bg-purple-500/10 px-2 py-0.5 rounded">
-                      Ağırlık: %30
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-lg bg-[#0d121c] border border-slate-800 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-3">
-                      <span className="w-6 h-6 rounded-full bg-amber-500/20 text-amber-400 font-mono-num font-bold flex items-center justify-center text-xs">
-                        3
-                      </span>
-                      <div>
-                        <span className="font-bold text-white block">Kurumsal Hacim Onayı (Volume Surge)</span>
-                        <span className="text-slate-400 text-[11px]">Hacim {'>'} 1.3x 20 Günlük Ortalama VE OBV Yükseliyor</span>
-                      </div>
-                    </div>
-                    <span className="font-mono-num font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded">
-                      Ağırlık: %15
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-lg bg-[#0d121c] border border-slate-800 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-3">
-                      <span className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-400 font-mono-num font-bold flex items-center justify-center text-xs">
-                        4
-                      </span>
-                      <div>
-                        <span className="font-bold text-white block">Direnç Kırılımı & Fiyat Yapısı</span>
-                        <span className="text-slate-400 text-[11px]">Son 20 günün en yüksek seviyesinin üzerinde kapanış</span>
-                      </div>
-                    </div>
-                    <span className="font-mono-num font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
-                      Ağırlık: %15
-                    </span>
-                  </div>
+                  ))}
                 </div>
               </div>
             </div>

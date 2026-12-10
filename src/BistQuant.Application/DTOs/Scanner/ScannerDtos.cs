@@ -24,6 +24,23 @@ public record ScannerItemDto(
     AnalysisStatus AnalysisStatus = AnalysisStatus.Analyzed
 );
 
+/// <summary>
+/// Outcome of the most recent universe scan, so an empty scanner result can be explained
+/// (e.g. every symbol skipped for insufficient history) instead of looking like a bug.
+/// </summary>
+public record ScanRunStatsDto(
+    Timeframe Timeframe,
+    DateTime CompletedAt,
+    int ActiveSymbols,
+    int ScannedSymbols,
+    int SkippedSymbols,
+    int FailedSymbols,
+    int AnalysisReadySymbols,
+    int InsufficientHistorySymbols,
+    int ActionableSignals,
+    int RequiredDailyBars
+);
+
 public record ScannerFilterDto(
     Timeframe Timeframe = Timeframe.Daily,
     string? Signal = null,

@@ -52,6 +52,23 @@ public class ScannerApiTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task Get_RunStats_AfterScan_AccountsForEveryActiveSymbol()
+    {
+        var client = await CreateAuthenticatedClientAsync();
+        var run = await client.PostAsync("/api/scanner/run?timeframe=Daily", null);
+        Assert.True(run.StatusCode is HttpStatusCode.OK or HttpStatusCode.Conflict);
+
+        var response = await _client.GetAsync("/api/scanner/run-stats?timeframe=Daily");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var stats = (await response.Content.ReadFromJsonAsync<ApiResponse<ScanRunStatsDto>>())!.Data;
+        Assert.NotNull(stats);
+        Assert.True(stats.ActiveSymbols > 0);
+        Assert.Equal(stats.ActiveSymbols, stats.ScannedSymbols + stats.SkippedSymbols + stats.FailedSymbols);
+        Assert.True(stats.AnalysisReadySymbols + stats.InsufficientHistorySymbols <= stats.ScannedSymbols);
+        Assert.Equal(220, stats.RequiredDailyBars);
+    }
+
+    [Fact]
     public async Task Get_MarketOverview_ShouldReturnAggregateStatistics()
     {
         // Act

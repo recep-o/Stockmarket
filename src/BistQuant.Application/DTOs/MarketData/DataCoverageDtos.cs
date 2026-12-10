@@ -23,7 +23,13 @@ public record UniverseCoverageSummaryDto(
     decimal AverageCoveragePercent,
     int TotalMissingSessions,
     int SymbolsWithCorporateActionWarnings,
-    List<SymbolCoverageDto> SymbolCoverages
+    List<SymbolCoverageDto> SymbolCoverages,
+    // Period the coverage percentages refer to. Null start means each symbol's own first bar.
+    DateOnly? RangeStart = null,
+    DateOnly? RangeEnd = null,
+    // Symbols with enough daily bars for stabilized indicators (EMA200) and actionable signals.
+    int SymbolsReadyForAnalysis = 0,
+    int RequiredBarsForAnalysis = 220
 );
 
 public record MarketDataGapDto(

@@ -58,6 +58,15 @@ public class ScannerController : ControllerBase
         return Ok(ApiResponse<MarketOverviewDto>.Ok(overview));
     }
 
+    [HttpGet("run-stats")]
+    public async Task<ActionResult<ApiResponse<ScanRunStatsDto?>>> GetLastScanStats(
+        [FromQuery] Timeframe timeframe = Timeframe.Daily,
+        CancellationToken cancellationToken = default)
+    {
+        var stats = await _scannerService.GetLastScanStatsAsync(timeframe, cancellationToken);
+        return Ok(ApiResponse<ScanRunStatsDto?>.Ok(stats));
+    }
+
     [Authorize]
     [HttpPost("run")]
     public async Task<ActionResult<ApiResponse<int>>> RunScanner(

@@ -32,6 +32,24 @@ public class MarketDataApiTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task Get_Availability_ReportsRangeAndThresholds()
+    {
+        var response = await _client.GetAsync("/api/market-data/THYAO/availability?timeframe=Daily");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var a = (await response.Content.ReadFromJsonAsync<ApiResponse<MarketDataAvailabilityDto>>())!.Data!;
+        Assert.Equal("THYAO", a.Symbol);
+        Assert.True(a.BarCount > 0);
+        Assert.NotNull(a.FirstBarDate);
+        Assert.True(a.FirstBarDate <= a.LastBarDate);
+        Assert.Equal(25, a.MinimumBarsForBacktest);
+        Assert.Equal(220, a.RecommendedBarsForAnalysis);
+        Assert.Equal(a.BarCount >= 220, a.IsAnalysisReady);
+
+        var missing = await _client.GetAsync("/api/market-data/NOPE_XYZ/availability");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
     public async Task Get_Symbol_ByTicker_ShouldReturnDetails()
     {
         // Act

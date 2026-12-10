@@ -23,10 +23,16 @@ import {
 } from "@/lib/api";
 import {
   BacktestResultDto,
+  BacktestRunDto,
   BacktestTradeDto,
+  MarketDataAvailabilityDto,
   StrategyDto,
   SymbolDto
 } from "@/types";
+
+function toDateInput(value: string | null | undefined): string {
+  return value ? value.split("T")[0] : "";
+}
 
 export default function BacktestsPage() {
   const [strategies, setStrategies] = useState<StrategyDto[]>([]);
@@ -45,6 +51,57 @@ export default function BacktestsPage() {
 
   const [result, setResult] = useState<BacktestResultDto | null>(null);
   const [trades, setTrades] = useState<BacktestTradeDto[]>([]);
+  const [runInfo, setRunInfo] = useState<BacktestRunDto | null>(null);
+
+  const [availability, setAvailability] = useState<MarketDataAvailabilityDto | null>(null);
+  const [availabilityLoading, setAvailabilityLoading] = useState<boolean>(false);
+  const [startDate, setStartDate] = useState<string>("");
+  const [endDate, setEndDate] = useState<string>("");
+
+  // Load what history exists for the selected symbol so problems are explained before a run.
+  useEffect(() => {
+    if (!selectedSymbol) return;
+    let cancelled = false;
+    setAvailabilityLoading(true);
+    MarketDataApi.getAvailability(selectedSymbol, "Daily")
+      .then((a) => {
+        if (cancelled) return;
+        setAvailability(a);
+        const first = toDateInput(a.firstBarDate);
+        const last = toDateInput(a.lastBarDate);
+        const defStart = toDateInput(a.defaultStartDate);
+        setStartDate(first && defStart && first > defStart ? first : defStart);
+        setEndDate(last || toDateInput(a.defaultEndDate));
+      })
+      .catch(() => {
+        if (!cancelled) setAvailability(null);
+      })
+      .finally(() => {
+        if (!cancelled) setAvailabilityLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSymbol]);
+
+  const firstBar = toDateInput(availability?.firstBarDate ?? null);
+  const lastBar = toDateInput(availability?.lastBarDate ?? null);
+  let preflightIssue: string | null = null;
+  if (availability) {
+    if (availability.barCount === 0) {
+      preflightIssue = `${availability.symbol} için kayıtlı günlük bar yok; backtest çalıştırılamaz.`;
+    } else if (availability.barCount < availability.minimumBarsForBacktest) {
+      preflightIssue = `${availability.symbol} için yalnızca ${availability.barCount} günlük bar var; backtest için ısınma dahil en az ${availability.minimumBarsForBacktest} bar gerekir.`;
+    } else if (startDate && endDate && startDate > endDate) {
+      preflightIssue = "Başlangıç tarihi bitiş tarihinden sonra olamaz.";
+    } else if ((endDate && firstBar && endDate < firstBar) || (startDate && lastBar && startDate > lastBar)) {
+      preflightIssue = `Seçilen dönem mevcut verinin (${firstBar} – ${lastBar}) dışında.`;
+    }
+  }
+  const analysisWarning =
+    availability && !preflightIssue && availability.barCount < availability.recommendedBarsForAnalysis
+      ? `Göstergelerin (EMA200) oturması için ${availability.recommendedBarsForAnalysis} bar önerilir; mevcut ${availability.barCount} bar ile sonuçlar sınırlı olabilir.`
+      : null;
 
   const loadInitial = useCallback(async () => {
     setLoadingInitial(true);
@@ -55,9 +112,15 @@ export default function BacktestsPage() {
         MarketDataApi.getSymbols().catch(() => [])
       ]);
 
+      // Honour ?strategy=<id> from the Strategy Lab link; fall back to the first strategy.
+      const requestedId = Number(new URLSearchParams(window.location.search).get("strategy"));
       if (strats.length > 0) {
         setStrategies(strats);
-        setSelectedStrategyId(strats[0].id);
+        const requested = strats.find((s) => s.id === requestedId);
+        setSelectedStrategyId(requested ? requested.id : strats[0].id);
+        if (requestedId && !requested) {
+          setError(`Bağlantıdaki strateji (#${requestedId}) bulunamadı veya erişiminiz yok; ilk strateji seçildi.`);
+        }
       } else if (isMockEnabled()) {
         setStrategies(MOCK_STRATEGIES);
         setSelectedStrategyId(MOCK_STRATEGIES[0].id);
@@ -87,8 +150,16 @@ export default function BacktestsPage() {
   }, [loadInitial]);
 
   const handleRunBacktest = async () => {
+    if (preflightIssue) {
+      setError(preflightIssue);
+      return;
+    }
     setIsRunning(true);
     setError(null);
+    setResult(null);
+    setTrades([]);
+    setRunInfo(null);
+    setHasRun(false);
 
     try {
       const res = await BacktestApi.runBacktest({
@@ -97,9 +168,12 @@ export default function BacktestsPage() {
         timeframe: 250, // Timeframe.Daily = 250
         initialCapital,
         commissionRate,
-        slippageRate
+        slippageRate,
+        startDate: startDate ? `${startDate}T00:00:00Z` : undefined,
+        endDate: endDate ? `${endDate}T23:59:59Z` : undefined
       });
 
+      setRunInfo(res);
       if (res.result) {
         setResult(res.result);
         setResultCapital(res.initialCapital);
@@ -181,7 +255,7 @@ export default function BacktestsPage() {
           Simülasyon Parametreleri
         </h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-4 items-end">
           {/* Strategy */}
           <div className="lg:col-span-2">
             <label className="text-[11px] text-slate-400 font-bold uppercase block mb-1">
@@ -246,11 +320,40 @@ export default function BacktestsPage() {
             />
           </div>
 
+          {/* Period */}
+          <div>
+            <label className="text-[11px] text-slate-400 font-bold uppercase block mb-1">
+              Başlangıç
+            </label>
+            <input
+              type="date"
+              value={startDate}
+              min={firstBar || undefined}
+              max={lastBar || undefined}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-full bg-[#0d121c] border border-[#1e293b] focus:border-sky-500 rounded-lg px-3 py-2 text-xs text-white font-mono-num outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="text-[11px] text-slate-400 font-bold uppercase block mb-1">
+              Bitiş
+            </label>
+            <input
+              type="date"
+              value={endDate}
+              min={firstBar || undefined}
+              max={lastBar || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full bg-[#0d121c] border border-[#1e293b] focus:border-sky-500 rounded-lg px-3 py-2 text-xs text-white font-mono-num outline-none"
+            />
+          </div>
+
           {/* Run Action */}
           <div>
             <button
               onClick={handleRunBacktest}
-              disabled={isRunning || loadingInitial}
+              disabled={isRunning || loadingInitial || availabilityLoading || !!preflightIssue}
               className="w-full py-2 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition disabled:opacity-50"
             >
               {isRunning ? (
@@ -267,11 +370,38 @@ export default function BacktestsPage() {
             </button>
           </div>
         </div>
+
+        {/* Data availability for the selected symbol */}
+        <div className="mt-4 p-3 rounded-lg bg-[#0d121c] border border-[#1e293b] text-[11px] text-slate-300 space-y-1">
+          {availabilityLoading ? (
+            <span className="text-slate-400">{selectedSymbol} veri durumu kontrol ediliyor...</span>
+          ) : availability ? (
+            <>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono-num">
+                <span>Mevcut veri: <strong className="text-white">{firstBar || "—"} – {lastBar || "—"}</strong></span>
+                <span>Günlük bar: <strong className="text-white">{availability.barCount}</strong></span>
+                <span>Backtest için gereken: <strong className="text-white">{availability.minimumBarsForBacktest}</strong> (ısınma dahil)</span>
+                <span>Önerilen geçmiş: <strong className="text-white">{availability.recommendedBarsForAnalysis}</strong> bar</span>
+              </div>
+              {preflightIssue && <p className="text-rose-400 font-semibold">{preflightIssue}</p>}
+              {analysisWarning && <p className="text-amber-400">{analysisWarning}</p>}
+            </>
+          ) : (
+            <span className="text-slate-400">{selectedSymbol} için veri durumu alınamadı.</span>
+          )}
+        </div>
       </div>
 
       {/* Results Dashboard */}
       {hasRun && result && (
         <div className="space-y-6">
+          {runInfo && (
+            <div className="terminal-card p-3 text-xs text-slate-300 flex flex-wrap gap-x-4 gap-y-1">
+              <span>Kullanılan strateji: <strong className="text-white">{runInfo.strategyName || "—"}</strong>{runInfo.strategyId ? ` (#${runInfo.strategyId})` : ""}</span>
+              <span>Hisse: <strong className="text-white font-mono-num">{runInfo.symbol}</strong></span>
+              <span>Dönem: <strong className="text-white font-mono-num">{toDateInput(runInfo.startDate)} – {toDateInput(runInfo.endDate)}</strong></span>
+            </div>
+          )}
           {/* Key Metrics Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {/* Total Return */}
@@ -326,7 +456,7 @@ export default function BacktestsPage() {
               </span>
               <div className="mt-1 flex items-baseline gap-1">
                 <span className="text-xl font-black font-mono-num text-rose-400">
-                  -%{(result.maxDrawdown ?? result.maxDrawdownPercent ?? 0).toFixed(2)}%
+                  {(result.maxDrawdown ?? result.maxDrawdownPercent ?? 0) > 0 ? "-" : ""}%{Math.abs(result.maxDrawdown ?? result.maxDrawdownPercent ?? 0).toFixed(2)}
                 </span>
               </div>
               <span className="text-[11px] text-slate-400 block mt-0.5">

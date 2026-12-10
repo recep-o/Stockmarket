@@ -19,10 +19,11 @@ import {
   ChevronRight
 } from "lucide-react";
 import { LoadingSkeleton, ErrorBanner, EmptyState } from "@/components/ui/StateFeedback";
-import { BackfillApi } from "@/lib/api";
+import { BackfillApi, ScannerApi } from "@/lib/api";
 import {
   BackfillJobDto,
   UniverseCoverageSummaryDto,
+  ScanRunStatsDto,
   SymbolCoverageDto,
   SymbolGapsDto
 } from "@/types";
@@ -30,6 +31,7 @@ import {
 export default function AdminBackfillPage() {
   const [jobs, setJobs] = useState<BackfillJobDto[]>([]);
   const [coverage, setCoverage] = useState<UniverseCoverageSummaryDto | null>(null);
+  const [scanStats, setScanStats] = useState<ScanRunStatsDto | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,6 +60,8 @@ export default function AdminBackfillPage() {
       ]);
       setJobs(jobsData);
       setCoverage(covData);
+      // Scan outcome is optional context; its absence must not block the page.
+      setScanStats(await ScannerApi.getRunStats("Daily").catch(() => null));
     } catch (err: any) {
       setError(err.message || "Veriler yüklenirken hata oluştu.");
     } finally {
@@ -194,13 +198,13 @@ export default function AdminBackfillPage() {
             <div className="text-xl font-bold font-mono text-emerald-400 mt-1">
               %{coverage.averageCoveragePercent.toFixed(1)}
             </div>
-            <span className="text-[10px] text-slate-500">Tarihsel Oturumlar</span>
+            <span className="text-[10px] text-slate-500">Aşağıdaki dönemde</span>
           </div>
 
           <div className="bg-[#0f172a]/60 border border-[#1e293b] rounded-xl p-3.5">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase">&ge; 300 Bar</span>
-            <div className="text-xl font-bold font-mono text-sky-400 mt-1">{coverage.symbolsWith300PlusBars}</div>
-            <span className="text-[10px] text-slate-500">EMA200 Stabil</span>
+            <span className="text-[11px] font-semibold text-slate-400 uppercase">Analize Hazır</span>
+            <div className="text-xl font-bold font-mono text-sky-400 mt-1">{coverage.symbolsReadyForAnalysis ?? 0}</div>
+            <span className="text-[10px] text-slate-500">&ge; {coverage.requiredBarsForAnalysis ?? 220} günlük bar · &ge;300: {coverage.symbolsWith300PlusBars}</span>
           </div>
 
           <div className="bg-[#0f172a]/60 border border-[#1e293b] rounded-xl p-3.5">
@@ -220,6 +224,28 @@ export default function AdminBackfillPage() {
             <div className="text-xl font-bold font-mono text-rose-400 mt-1">{coverage.symbolsWithCorporateActionWarnings}</div>
             <span className="text-[10px] text-slate-500">Bekleyen Aksiyon</span>
           </div>
+        </div>
+      )}
+
+      {coverage && (
+        <div className="bg-[#0f172a]/60 border border-[#1e293b] rounded-xl p-3.5 text-xs text-slate-300 space-y-1.5">
+          <p>
+            <span className="font-semibold text-slate-200">Kapsam dönemi: </span>
+            {coverage.rangeStart
+              ? `${coverage.rangeStart} – ${coverage.rangeEnd ?? "son bülten"}`
+              : `Her hissenin kendi ilk barından ${coverage.rangeEnd ?? "son bülten"} tarihine kadar`}
+            . Kapsam yüzdesi yalnızca bu dönemdeki işlem günlerini ölçer; analize hazır olmayı (en az {coverage.requiredBarsForAnalysis ?? 220} günlük bar) göstermez.
+          </p>
+          {scanStats ? (
+            <p className="font-mono">
+              <span className="font-sans font-semibold text-slate-200">Son tarama ({scanStats.completedAt.replace("T", " ").slice(0, 16)} UTC): </span>
+              {scanStats.activeSymbols} aktif · {scanStats.scannedSymbols} taranan · {scanStats.skippedSymbols} atlanan (&lt;20 bar/eski veri) ·{" "}
+              {scanStats.insufficientHistorySymbols} yetersiz geçmiş (&lt;{scanStats.requiredDailyBars} bar) · {scanStats.analysisReadySymbols} analiz edilen ·{" "}
+              {scanStats.actionableSignals} AL sinyali · {scanStats.failedSymbols} hata
+            </p>
+          ) : (
+            <p className="text-slate-500">Henüz tarama istatistiği yok (son 3 gün içinde tarama çalışmadı).</p>
+          )}
         </div>
       )}
 

@@ -36,7 +36,10 @@ public record CreatePaperOrderRequest(
     OrderType Type,
     decimal Quantity,
     decimal? LimitPrice = null,
-    string? ClientOrderId = null
+    string? ClientOrderId = null,
+    // Price the client displayed when the order was placed. When supplied, the server
+    // rejects the order if it differs from the authoritative daily close beyond tolerance.
+    decimal? ExpectedPrice = null
 );
 
 public record PaperTradeDto(

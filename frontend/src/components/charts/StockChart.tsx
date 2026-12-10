@@ -21,6 +21,8 @@ interface StockChartProps {
   stopLoss?: number;
   takeProfit1?: number;
   takeProfit2?: number;
+  /** Label of the selected timeframe, e.g. "Günlük" or "15 Dk". */
+  timeframeLabel?: string;
 }
 
 export const StockChart: React.FC<StockChartProps> = ({
@@ -29,6 +31,7 @@ export const StockChart: React.FC<StockChartProps> = ({
   stopLoss,
   takeProfit1,
   takeProfit2,
+  timeframeLabel = "Günlük",
 }) => {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartInstanceRef = useRef<IChartApi | null>(null);
@@ -219,7 +222,7 @@ export const StockChart: React.FC<StockChartProps> = ({
           <span className="font-extrabold text-white text-base tracking-wider font-mono-num">
             {symbol}
           </span>
-          <span className="text-xs text-slate-400 font-medium">Günlük Mum Grafiği</span>
+          <span className="text-xs text-slate-400 font-medium">{timeframeLabel} Mum Grafiği</span>
         </div>
 
         {/* Overlay Toggles */}

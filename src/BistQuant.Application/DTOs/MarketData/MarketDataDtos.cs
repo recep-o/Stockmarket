@@ -29,3 +29,26 @@ public record PriceBarDto(
     decimal? MacdSignal = null,
     decimal? MacdHistogram = null
 );
+
+/// <summary>
+/// Data-availability facts for one symbol/timeframe, used to explain up front whether a
+/// backtest or analysis can run and over which period.
+/// </summary>
+public record MarketDataAvailabilityDto(
+    string Symbol,
+    Timeframe Timeframe,
+    DateTime? FirstBarDate,
+    DateTime? LastBarDate,
+    int BarCount,
+    int MinimumBarsForBacktest,
+    int RecommendedBarsForAnalysis,
+    DateTime DefaultStartDate,
+    DateTime DefaultEndDate,
+    int BarsInDefaultRange,
+    bool CanBacktest,
+    bool IsAnalysisReady
+)
+{
+    public const int BacktestMinimumBars = 25;
+    public const int AnalysisRecommendedBars = 220;
+}

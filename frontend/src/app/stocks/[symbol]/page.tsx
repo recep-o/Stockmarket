@@ -49,6 +49,8 @@ export default function StockDetailPage({ params }: PageProps) {
   const [signalData, setSignalData] = useState<SignalDto | null>(null);
   const [snapshot, setSnapshot] = useState<IndicatorSnapshotDto | null>(null);
   const [candles, setCandles] = useState<CandleBarDto[]>([]);
+  // Latest daily bar: paper orders always fill at the authoritative daily close.
+  const [dailyBar, setDailyBar] = useState<CandleBarDto | null>(null);
   const [portfolio, setPortfolio] = useState<PaperPortfolioDto | null>(null);
 
   const [loading, setLoading] = useState<boolean>(true);
@@ -61,6 +63,11 @@ export default function StockDetailPage({ params }: PageProps) {
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
+    // Never carry a previous timeframe's price, signal or targets into the new one.
+    setCandles([]);
+    setSnapshot(null);
+    setSignalData(null);
+    setOrderFeedback(null);
 
     try {
       // 1. Load Symbol
@@ -70,6 +77,14 @@ export default function StockDetailPage({ params }: PageProps) {
       // 2. Load Candles
       const candleBars = await MarketDataApi.getCandles(symbolTicker, timeframe);
       setCandles(candleBars);
+
+      // 2b. Daily close used for paper orders, independent of the chart timeframe
+      try {
+        const dailyBars = timeframe === "Daily" ? candleBars : await MarketDataApi.getCandles(symbolTicker, "Daily");
+        setDailyBar(dailyBars.length > 0 ? dailyBars[dailyBars.length - 1] : null);
+      } catch {
+        setDailyBar(null);
+      }
 
       // 3. Load Technical Snapshot
       try {
@@ -135,15 +150,49 @@ export default function StockDetailPage({ params }: PageProps) {
     loadData();
   }, [loadData]);
 
-  const currentPrice = signalData?.price ?? stockMeta?.price ?? (candles.length > 0 ? candles[candles.length - 1].close : 100);
-  const stopLoss = signalData?.risk?.stopLoss ?? currentPrice * 0.95;
-  const takeProfit1 = signalData?.risk?.takeProfit1 ?? currentPrice * 1.05;
-  const takeProfit2 = signalData?.risk?.takeProfit2 ?? currentPrice * 1.10;
-  const riskRewardRatio = signalData?.risk?.riskReward ?? 2.0;
+  const timeframeLabel = timeframe === "Daily" ? "Günlük" : timeframe === "H1" ? "1 Saat" : "15 Dk";
+  const lastCandle = candles.length > 0 ? candles[candles.length - 1] : null;
+
+  // Displayed price comes only from data of the selected timeframe; there is no invented fallback.
+  const priceInfo: { value: number; at: string | null; source: string } | null =
+    lastCandle && lastCandle.close > 0
+      ? { value: lastCandle.close, at: lastCandle.time, source: `${timeframeLabel} son kapanış` }
+      : signalData && signalData.price > 0
+        ? { value: signalData.price, at: signalData.createdAt ?? null, source: `${timeframeLabel} sinyal fiyatı` }
+        : null;
+  const currentPrice = priceInfo?.value ?? null;
+
+  // Targets exist only when the engine produced a signal with valid risk levels for this timeframe.
+  const risk = signalData?.risk;
+  const hasRisk = !!risk && [risk.stopLoss, risk.takeProfit1, risk.takeProfit2].every((v) => typeof v === "number" && v > 0);
+  const stopLoss = hasRisk ? risk!.stopLoss : undefined;
+  const takeProfit1 = hasRisk ? risk!.takeProfit1 : undefined;
+  const takeProfit2 = hasRisk ? risk!.takeProfit2 : undefined;
+  const riskRewardRatio = hasRisk && typeof risk!.riskReward === "number" ? risk!.riskReward : null;
+
+  // Total score and breakdown are shown from the same signal result; no default score.
+  const scoreParts = signalData?.scores
+    ? {
+        trend: signalData.scores.trend ?? 0,
+        momentum: signalData.scores.momentum ?? 0,
+        volume: signalData.scores.volume ?? 0,
+        structure: signalData.scores.structure ?? 0
+      }
+    : null;
+  const breakdownTotal = scoreParts ? scoreParts.trend + scoreParts.momentum + scoreParts.volume + scoreParts.structure : null;
+  const totalScore = signalData ? signalData.score : null;
+  const scoreAdjustment = totalScore !== null && breakdownTotal !== null ? totalScore - breakdownTotal : 0;
+
+  // Paper orders fill at the latest daily close, validated again on the server.
+  const orderPrice = dailyBar && dailyBar.close > 0 ? dailyBar.close : null;
 
   const handleOrder = async (side: "Buy" | "Sell") => {
     if (!portfolio) {
       setOrderFeedback({ success: false, message: "Emir iletmek için giriş yapmalısınız veya portföy bulunamadı." });
+      return;
+    }
+    if (orderPrice === null) {
+      setOrderFeedback({ success: false, message: "Geçerli günlük kapanış fiyatı bulunamadı; emir gönderilmedi." });
       return;
     }
 
@@ -155,7 +204,8 @@ export default function StockDetailPage({ params }: PageProps) {
         symbol: symbolTicker,
         side,
         quantity: orderShares,
-        orderType: "Market"
+        orderType: "Market",
+        expectedPrice: orderPrice
       });
       setOrderFeedback({
         success: true,
@@ -222,8 +272,18 @@ export default function StockDetailPage({ params }: PageProps) {
                   <h1 className="text-3xl font-black text-white font-mono-num tracking-tight">
                     {stockMeta.ticker}
                   </h1>
-                  <SignalBadge type={(signalData?.signal || "Watch") as any} size="lg" />
-                  <ScoreGauge score={signalData?.score ?? 50} size="md" />
+                  {signalData ? (
+                    <>
+                      <SignalBadge type={signalData.signal as any} size="lg" />
+                      <ScoreGauge score={signalData.score} size="md" />
+                    </>
+                  ) : (
+                    !loading && (
+                      <span className="text-[11px] px-2 py-1 rounded border border-slate-700 bg-slate-800/60 text-slate-300 font-semibold">
+                        {timeframeLabel}: sinyal yok · yetersiz veri
+                      </span>
+                    )
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3 mt-1 text-xs text-slate-400">
@@ -241,7 +301,14 @@ export default function StockDetailPage({ params }: PageProps) {
                     Son Fiyat
                   </span>
                   <span className="text-3xl font-black text-white font-mono-num">
-                    ₺{currentPrice.toFixed(2)}
+                    {currentPrice !== null ? `₺${currentPrice.toFixed(2)}` : "—"}
+                  </span>
+                  <span className="text-[10px] text-slate-500 block mt-0.5">
+                    {priceInfo
+                      ? `${priceInfo.source}${priceInfo.at ? ` · ${priceInfo.at.split("T")[0]}` : ""}`
+                      : loading
+                        ? "Yükleniyor..."
+                        : `${timeframeLabel} periyotta fiyat verisi yok`}
                   </span>
                 </div>
 
@@ -272,6 +339,7 @@ export default function StockDetailPage({ params }: PageProps) {
                 stopLoss={stopLoss}
                 takeProfit1={takeProfit1}
                 takeProfit2={takeProfit2}
+                timeframeLabel={timeframeLabel}
               />
 
               {/* Quick Paper Order Form */}
@@ -315,27 +383,34 @@ export default function StockDetailPage({ params }: PageProps) {
                       Toplam Tutar
                     </span>
                     <span className="text-xs font-bold font-mono-num text-white block py-2">
-                      ₺{(orderShares * currentPrice).toLocaleString("tr-TR", { minimumFractionDigits: 2 })}
+                      {orderPrice !== null
+                        ? `₺${(orderShares * orderPrice).toLocaleString("tr-TR", { minimumFractionDigits: 2 })}`
+                        : "—"}
                     </span>
                   </div>
 
                   <div className="flex gap-2">
                     <button
                       onClick={() => handleOrder("Buy")}
-                      disabled={orderSubmitting}
+                      disabled={orderSubmitting || orderPrice === null}
                       className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/30 transition disabled:opacity-50"
                     >
                       AL
                     </button>
                     <button
                       onClick={() => handleOrder("Sell")}
-                      disabled={orderSubmitting}
+                      disabled={orderSubmitting || orderPrice === null}
                       className="flex-1 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-lg shadow-rose-600/30 transition disabled:opacity-50"
                     >
                       SAT
                     </button>
                   </div>
                 </div>
+                <p className="mt-2 text-[10px] text-slate-500">
+                  {orderPrice !== null
+                    ? `Emir fiyatı: günlük kapanış ₺${orderPrice.toFixed(2)} · ${dailyBar?.time ?? ""} · fiyat sunucuda yeniden doğrulanır.`
+                    : "Geçerli günlük kapanış fiyatı yok; emir verilemez."}
+                </p>
               </div>
             </div>
 
@@ -349,10 +424,18 @@ export default function StockDetailPage({ params }: PageProps) {
                     <h3 className="text-sm font-bold text-white">Skor Ayrıştırma</h3>
                   </div>
                   <span className="font-mono-num font-black text-sky-400 text-sm">
-                    {signalData?.score ?? 50} / 100
+                    {totalScore !== null ? `${totalScore} / 100` : "— / 100"}
                   </span>
                 </div>
 
+                {!scoreParts && !loading && (
+                  <p className="mt-4 text-xs text-slate-400 leading-relaxed">
+                    {timeframeLabel} periyotta skor hesaplanamadı: sinyal için en az 20 bar, uygulanabilir AL/SAT
+                    sinyali için en az 220 günlük bar gerekir.
+                  </p>
+                )}
+
+                {scoreParts && (
                 <div className="mt-4 space-y-3">
                   {/* Trend */}
                   <div>
@@ -417,7 +500,18 @@ export default function StockDetailPage({ params }: PageProps) {
                       />
                     </div>
                   </div>
+
+                  <div className="pt-2 border-t border-[#1e293b] flex items-center justify-between text-xs">
+                    <span className="text-slate-400">Bileşen toplamı</span>
+                    <span className="font-mono-num font-bold text-white">{breakdownTotal} / 100</span>
+                  </div>
+                  {scoreAdjustment !== 0 && (
+                    <p className="text-[11px] text-amber-400">
+                      Toplam skor bileşen toplamından {scoreAdjustment > 0 ? "+" : ""}{scoreAdjustment} puan farklı (sınırlandırma/ayar).
+                    </p>
+                  )}
                 </div>
+                )}
               </div>
 
               {/* 2. Risk / Reward Card */}
@@ -428,24 +522,32 @@ export default function StockDetailPage({ params }: PageProps) {
                     <h3 className="text-sm font-bold text-white">Risk & Getiri Hedefleri</h3>
                   </div>
                   <span className="text-xs font-mono-num font-bold text-emerald-400">
-                    R:R {riskRewardRatio.toFixed(2)}
+                    R:R {riskRewardRatio !== null ? riskRewardRatio.toFixed(2) : "—"}
                   </span>
                 </div>
 
+                {!hasRisk && (
+                  <p className="mt-3 text-xs text-slate-400 leading-relaxed">
+                    {timeframeLabel} periyotta geçerli sinyal olmadığı için stop ve hedef seviyesi üretilmedi.
+                  </p>
+                )}
+
+                {hasRisk && (
                 <div className="mt-3 space-y-2 text-xs font-mono-num">
                   <div className="flex items-center justify-between p-2 rounded bg-rose-500/10 border border-rose-500/20">
                     <span className="text-rose-400 font-sans font-semibold">Stop Loss Seviyesi</span>
-                    <span className="font-bold text-rose-300">₺{stopLoss.toFixed(2)}</span>
+                    <span className="font-bold text-rose-300">₺{stopLoss!.toFixed(2)}</span>
                   </div>
                   <div className="flex items-center justify-between p-2 rounded bg-emerald-500/10 border border-emerald-500/20">
                     <span className="text-emerald-400 font-sans font-semibold">Kâr Al 1 (TP1)</span>
-                    <span className="font-bold text-emerald-300">₺{takeProfit1.toFixed(2)}</span>
+                    <span className="font-bold text-emerald-300">₺{takeProfit1!.toFixed(2)}</span>
                   </div>
                   <div className="flex items-center justify-between p-2 rounded bg-sky-500/10 border border-sky-500/20">
                     <span className="text-sky-400 font-sans font-semibold">Kâr Al 2 (TP2)</span>
-                    <span className="font-bold text-sky-300">₺{takeProfit2.toFixed(2)}</span>
+                    <span className="font-bold text-sky-300">₺{takeProfit2!.toFixed(2)}</span>
                   </div>
                 </div>
+                )}
               </div>
 
               {/* 3. Signal Reasons Card */}

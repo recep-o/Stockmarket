@@ -44,6 +44,33 @@ public class PaperTradingApiTests : IClassFixture<WebApplicationFactory<Program>
     }
 
     [Fact]
+    public async Task ExecuteOrder_ExpectedPriceMismatch_IsRejected_AndMatchingPriceFills()
+    {
+        var client = await CreateAuthenticatedClientAsync();
+        var portResult = await (await client.GetAsync("/api/paper-portfolios")).Content.ReadFromJsonAsync<ApiResponse<PaperPortfolioDto>>();
+        var portfolioId = portResult!.Data!.Id;
+
+        var latest = await (await client.GetAsync("/api/market-data/ASELS/latest")).Content
+            .ReadFromJsonAsync<ApiResponse<BistQuant.Application.DTOs.MarketData.PriceBarDto>>();
+        var marketPrice = latest!.Data!.Close;
+
+        // A stale/placeholder UI price (e.g. a 100 TL fallback) must never be filled.
+        var mismatched = new CreatePaperOrderRequest(portfolioId, "ASELS", OrderSide.Buy, OrderType.Market, 1,
+            ExpectedPrice: marketPrice * 0.5m);
+        var rejected = await client.PostAsJsonAsync("/api/paper-portfolios/orders", mismatched);
+        Assert.False(rejected.IsSuccessStatusCode);
+        var trades = await (await client.GetAsync($"/api/paper-portfolios/{portfolioId}/trades")).Content
+            .ReadFromJsonAsync<ApiResponse<List<PaperTradeDto>>>();
+        Assert.Empty(trades!.Data!);
+
+        var matching = mismatched with { ExpectedPrice = marketPrice };
+        var filled = await client.PostAsJsonAsync("/api/paper-portfolios/orders", matching);
+        Assert.Equal(HttpStatusCode.OK, filled.StatusCode);
+        var trade = (await filled.Content.ReadFromJsonAsync<ApiResponse<PaperTradeDto>>())!.Data!;
+        Assert.Equal(marketPrice, trade.Price);
+    }
+
+    [Fact]
     public async Task ExecuteOrder_BuyAndSell_ShouldUpdatePositionsAndTrades()
     {
         var client = await CreateAuthenticatedClientAsync();

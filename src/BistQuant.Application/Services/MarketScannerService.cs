@@ -17,6 +17,9 @@ public interface IMarketScannerService
     Task<PagedResult<ScannerItemDto>> GetScannerResultsAsync(ScannerFilterDto filter, CancellationToken cancellationToken = default);
 
     Task<MarketOverviewDto> GetMarketOverviewAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Outcome counts of the most recent universe scan, or null if none is cached.</summary>
+    Task<ScanRunStatsDto?> GetLastScanStatsAsync(Timeframe timeframe = Timeframe.Daily, CancellationToken cancellationToken = default);
 }
 
 public class MarketScannerService : IMarketScannerService
@@ -29,6 +32,7 @@ public class MarketScannerService : IMarketScannerService
     private readonly ILogger<MarketScannerService> _logger;
 
     private const string CacheKeyPrefix = "scanner_results_";
+    private const string StatsCacheKeyPrefix = "scanner_run_stats_";
 
     public MarketScannerService(
         IApplicationDbContext context,
@@ -68,6 +72,7 @@ public class MarketScannerService : IMarketScannerService
             .ToListAsync(cancellationToken);
 
         var results = new List<ScannerItemDto>();
+        int skipped = 0, failed = 0;
 
         var unackWarnings = await _context.IndicatorContinuityWarnings
             .AsNoTracking()
@@ -80,7 +85,12 @@ public class MarketScannerService : IMarketScannerService
             try
             {
                 var signal = await _signalEngine.GenerateAndSaveSignalAsync(sym.Id, timeframe, strategy, cancellationToken);
-                if (signal == null) continue;
+                if (signal == null)
+                {
+                    // Fewer than 20 bars, stale data or a strategy that did not trigger.
+                    skipped++;
+                    continue;
+                }
 
                 // Wire alerts pipeline: evaluate and dispatch notifications for generated signal
                 try
@@ -150,9 +160,23 @@ public class MarketScannerService : IMarketScannerService
             }
             catch (Exception ex)
             {
+                failed++;
                 _logger.LogWarning(ex, "Failed scanning symbol {Ticker}", sym.Ticker);
             }
         }
+
+        var stats = new ScanRunStatsDto(
+            timeframe,
+            DateTime.UtcNow,
+            symbols.Count,
+            results.Count,
+            skipped,
+            failed,
+            results.Count(r => r.AnalysisStatus == AnalysisStatus.Analyzed),
+            results.Count(r => r.AnalysisStatus == AnalysisStatus.InsufficientHistory),
+            results.Count(r => r.Signal is nameof(SignalType.StrongBuy) or nameof(SignalType.Buy)),
+            220);
+        await _cacheService.SetAsync($"{StatsCacheKeyPrefix}{(byte)timeframe}", stats, TimeSpan.FromDays(3), cancellationToken);
 
         // Cache full universe results
         await _cacheService.SetAsync($"{CacheKeyPrefix}{(byte)timeframe}", results, TimeSpan.FromMinutes(15), cancellationToken);
@@ -215,6 +239,11 @@ public class MarketScannerService : IMarketScannerService
         var pagedItems = query.Skip((filter.Page - 1) * filter.PageSize).Take(filter.PageSize).ToList();
 
         return new PagedResult<ScannerItemDto>(pagedItems, totalCount, filter.Page, filter.PageSize);
+    }
+
+    public Task<ScanRunStatsDto?> GetLastScanStatsAsync(Timeframe timeframe = Timeframe.Daily, CancellationToken cancellationToken = default)
+    {
+        return _cacheService.GetAsync<ScanRunStatsDto>($"{StatsCacheKeyPrefix}{(byte)timeframe}", cancellationToken);
     }
 
     public async Task<MarketOverviewDto> GetMarketOverviewAsync(CancellationToken cancellationToken = default)

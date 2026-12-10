@@ -132,6 +132,14 @@ const MOCK_FORWARD_PERF: ForwardTestPerformanceDto = {
   ]
 };
 
+const AWAITING_FIRST_CLOSE = "İlk kapanan işlem bekleniyor";
+
+/** Fixed-decimal formatting that never renders a negative zero ("-0.00"). */
+function fmtFixed(value: number | null | undefined, digits: number): string {
+  const rounded = Number((value ?? 0).toFixed(digits));
+  return (Object.is(rounded, -0) ? 0 : rounded).toFixed(digits);
+}
+
 export default function ForwardTestingPage() {
   const [portfolio, setPortfolio] = useState<PaperPortfolioDto | null>(null);
   const [performance, setPerformance] = useState<ForwardTestPerformanceDto | null>(null);
@@ -210,6 +218,8 @@ export default function ForwardTestingPage() {
   };
 
   const metrics = performance?.metrics;
+  // Trade-based ratios are meaningless before the first closed trade.
+  const hasClosedTrades = (metrics?.totalTrades ?? 0) > 0;
 
   // Render SVG interactive equity curve
   const renderEquityChart = useMemo(() => {
@@ -458,8 +468,8 @@ export default function ForwardTestingPage() {
                 ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
                 : "bg-rose-500/15 text-rose-400 border border-rose-500/30"
             }`}>
-              {(metrics?.totalReturnPercent ?? 0) >= 0 ? "+" : ""}
-              {(metrics?.totalReturnPercent ?? 0).toFixed(2)}%
+              {Number(fmtFixed(metrics?.totalReturnPercent, 2)) > 0 ? "+" : ""}
+              {fmtFixed(metrics?.totalReturnPercent, 2)}%
             </span>
           </div>
           <div className="mt-2 text-2xl font-bold font-mono-num text-white">
@@ -502,16 +512,20 @@ export default function ForwardTestingPage() {
               {metrics?.winningTrades ?? 0}K / {metrics?.losingTrades ?? 0}Z
             </span>
           </div>
-          <div className="mt-2 text-2xl font-bold font-mono-num text-white flex items-center gap-2">
-            <span>{(metrics?.winRatePercent ?? 0).toFixed(1)}%</span>
-            <span className="text-xs font-normal text-slate-400 font-sans">
-              ({metrics?.totalTrades ?? 0} işlem)
-            </span>
-          </div>
+          {hasClosedTrades ? (
+            <div className="mt-2 text-2xl font-bold font-mono-num text-white flex items-center gap-2">
+              <span>{fmtFixed(metrics?.winRatePercent, 1)}%</span>
+              <span className="text-xs font-normal text-slate-400 font-sans">
+                ({metrics?.totalTrades ?? 0} kapanan işlem)
+              </span>
+            </div>
+          ) : (
+            <div className="mt-2 text-sm font-semibold text-slate-400">{AWAITING_FIRST_CLOSE}</div>
+          )}
           <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800/80 pt-2">
             <span>Kâr Faktörü (PF):</span>
             <span className="font-mono-num font-bold text-sky-400">
-              {metrics?.profitFactor?.toFixed(2) ?? "—"}
+              {hasClosedTrades && metrics?.profitFactor != null ? fmtFixed(metrics.profitFactor, 2) : "—"}
             </span>
           </div>
         </div>
@@ -523,14 +537,20 @@ export default function ForwardTestingPage() {
             <span className="text-[10px] text-purple-400 font-mono-num">Matematiksel E[R]</span>
           </div>
           <div className="mt-2 text-2xl font-bold font-mono-num text-white">
-            <span className="text-amber-400">-{(metrics?.maxDrawdownPercent ?? 0).toFixed(2)}%</span>
+            <span className="text-amber-400">
+              {Number(fmtFixed(metrics?.maxDrawdownPercent, 2)) > 0 ? "-" : ""}{fmtFixed(Math.abs(metrics?.maxDrawdownPercent ?? 0), 2)}%
+            </span>
             <span className="text-xs font-normal text-slate-400 ml-1.5 font-sans">Max DD</span>
           </div>
           <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800/80 pt-2">
             <span>Beklenti (İşlem başı):</span>
-            <span className="font-mono-num font-semibold text-emerald-400">
-              +₺{(metrics?.expectancy ?? 0).toFixed(1)}
-            </span>
+            {hasClosedTrades ? (
+              <span className={`font-mono-num font-semibold ${(metrics?.expectancy ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                {Number(fmtFixed(metrics?.expectancy, 1)) > 0 ? "+" : Number(fmtFixed(metrics?.expectancy, 1)) < 0 ? "-" : ""}₺{fmtFixed(Math.abs(metrics?.expectancy ?? 0), 1)}
+              </span>
+            ) : (
+              <span className="text-slate-500">{AWAITING_FIRST_CLOSE}</span>
+            )}
           </div>
         </div>
       </div>
@@ -597,7 +617,7 @@ export default function ForwardTestingPage() {
               <div>
                 <span className="text-xs text-slate-400 font-medium">Ortalama Taşıma Süresi</span>
                 <div className="text-xl font-bold font-mono-num text-white mt-1">
-                  {metrics?.avgHoldingPeriodDays?.toFixed(1) ?? "—"} Gün
+                  {hasClosedTrades && metrics?.avgHoldingPeriodDays != null ? `${fmtFixed(metrics.avgHoldingPeriodDays, 1)} Gün` : "—"}
                 </div>
               </div>
               <p className="text-[11px] text-slate-500 mt-2">
@@ -609,7 +629,7 @@ export default function ForwardTestingPage() {
               <div>
                 <span className="text-xs text-slate-400 font-medium">Toplam İşlem Sayısı</span>
                 <div className="text-xl font-bold font-mono-num text-white mt-1">
-                  {metrics?.totalTrades} İşlem
+                  {metrics?.totalTrades ?? 0} İşlem
                 </div>
               </div>
               <p className="text-[11px] text-slate-500 mt-2">

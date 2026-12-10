@@ -529,6 +529,39 @@ export interface UniverseCoverageSummaryDto {
   totalMissingSessions: number;
   symbolsWithCorporateActionWarnings: number;
   symbolCoverages: SymbolCoverageDto[];
+  /** Period the coverage percentages refer to; null start = each symbol's own first bar. */
+  rangeStart?: string | null;
+  rangeEnd?: string | null;
+  symbolsReadyForAnalysis?: number;
+  requiredBarsForAnalysis?: number;
+}
+
+export interface ScanRunStatsDto {
+  timeframe: Timeframe | string | number;
+  completedAt: string;
+  activeSymbols: number;
+  scannedSymbols: number;
+  skippedSymbols: number;
+  failedSymbols: number;
+  analysisReadySymbols: number;
+  insufficientHistorySymbols: number;
+  actionableSignals: number;
+  requiredDailyBars: number;
+}
+
+export interface MarketDataAvailabilityDto {
+  symbol: string;
+  timeframe: Timeframe | string | number;
+  firstBarDate: string | null;
+  lastBarDate: string | null;
+  barCount: number;
+  minimumBarsForBacktest: number;
+  recommendedBarsForAnalysis: number;
+  defaultStartDate: string;
+  defaultEndDate: string;
+  barsInDefaultRange: number;
+  canBacktest: boolean;
+  isAnalysisReady: boolean;
 }
 
 // ==========================================

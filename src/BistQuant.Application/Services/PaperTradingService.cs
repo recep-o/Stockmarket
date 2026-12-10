@@ -35,6 +35,7 @@ public class PaperTradingService : IPaperTradingService
     private readonly TimeProvider _clock;
 
     private const decimal CommissionRate = 0.0015m; // 0.15%
+    private const decimal ExpectedPriceTolerance = 0.005m; // 0.5% between displayed and authoritative price
 
     public PaperTradingService(
         IApplicationDbContext context,
@@ -266,6 +267,17 @@ public class PaperTradingService : IPaperTradingService
         // 3. Price determination and limit order condition validation
         decimal marketPrice = latestBar.Close;
         decimal executionPrice;
+
+        if (request.ExpectedPrice.HasValue)
+        {
+            var expected = request.ExpectedPrice.Value;
+            if (expected <= 0 || Math.Abs(expected - marketPrice) > marketPrice * ExpectedPriceTolerance)
+            {
+                throw new InvalidOperationException(
+                    $"Displayed price ({expected:F2}) does not match the current daily close for '{request.Symbol.ToUpperInvariant()}' " +
+                    $"({marketPrice:F2}, session {latestBar.Timestamp:yyyy-MM-dd}). Order rejected; refresh the price and retry.");
+            }
+        }
 
         if (request.Type == OrderType.Limit)
         {
